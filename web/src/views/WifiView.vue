@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { scanWifi, connectWifi, disconnectWifi, getInterfaces } from '../api'
+import { scanWifi, connectWifi, disconnectWifi, getInterfaces, getWifiRadio, setWifiRadio } from '../api'
 import { usePersistentFilter, usePersistentSort } from '../preferences'
 import { sortRows } from '../sorting'
 import WifiPasswordDialog from '../components/WifiPasswordDialog.vue'
@@ -15,6 +15,9 @@ const networks = ref([])
 const loading = ref(false)
 const interfaces = ref([])
 const scanDenied = ref(false)
+const radioOn = ref(true)
+const radioBusy = ref(false)
+const radioSupported = computed(() => !props.capabilities || props.capabilities.wifi_radio !== false)
 
 const dialogVisible = ref(false)
 const target = ref(null)
@@ -138,12 +141,41 @@ async function scan() {
   } catch (e) {
     if (e.code === 'permission_denied') {
       scanDenied.value = true
+    } else if (e.code === 'wifi_radio_disabled') {
+      // 无线开关是关的：这是一种状态而非错误，界面直接给出开关
+      radioOn.value = false
+      networks.value = []
+      scanDenied.value = false
     } else {
       scanDenied.value = false
       ElMessage.error(e.message)
     }
   } finally {
     loading.value = false
+  }
+}
+
+async function loadRadio() {
+  if (!radioSupported.value) return
+  try {
+    const data = await getWifiRadio()
+    radioOn.value = !!data?.enabled
+  } catch (e) {
+    // 后端不支持 radio 查询时保持默认展示，不阻塞扫描
+  }
+}
+
+async function handleRadioChange(value) {
+  radioBusy.value = true
+  try {
+    await setWifiRadio(value)
+    ElMessage.success(value ? 'Wi-Fi 已开启' : 'Wi-Fi 已关闭')
+    if (value) await scan()
+  } catch (e) {
+    ElMessage.error(e.message)
+    await loadRadio() // 开关回滚到真实状态
+  } finally {
+    radioBusy.value = false
   }
 }
 
@@ -214,6 +246,7 @@ async function handleDisconnect(row) {
 }
 
 onMounted(() => {
+  loadRadio()
   loadInterfaces()
   scan()
 })
@@ -227,11 +260,27 @@ onMounted(() => {
         <p class="block__desc">扫描附近的无线网络并选择一个连接</p>
       </div>
       <div class="block__actions">
+        <el-switch
+          v-if="radioSupported"
+          v-model="radioOn"
+          class="wifi-radio"
+          :loading="radioBusy"
+          active-text="Wi-Fi 开关"
+          @change="handleRadioChange"
+        />
         <span v-if="displayWifiInterface" class="mono wifi-iface">网卡 {{ displayWifiInterface }}</span>
         <el-button @click="openPasswordDialog(null)">找回密码</el-button>
         <el-button :icon="Refresh" :loading="loading" :disabled="!scanSupported" @click="scan">刷新</el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="radioSupported && !radioOn"
+      type="warning"
+      :closable="false"
+      title="Wi-Fi 开关处于关闭状态"
+      description="无线网卡被系统关闭时，扫描不到任何网络，连接也只会报「找不到网络」。请打开上方的 Wi-Fi 开关。"
+    />
 
     <el-alert
       v-if="!scanSupported"

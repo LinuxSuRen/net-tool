@@ -102,6 +102,16 @@ export function scanWifi() {
   return request('/api/wifi')
 }
 
+// The radio switch is what makes a Wi-Fi adapter look dead: scanning and
+// joining both fail while it is off.
+export function getWifiRadio() {
+  return request('/api/wifi/radio')
+}
+
+export function setWifiRadio(enabled) {
+  return request('/api/wifi/radio', { method: 'POST', body: { enabled: !!enabled } })
+}
+
 // A Wi-Fi join can include several association attempts, so give it more
 // time than the default short request timeout.
 const WIFI_CONNECT_TIMEOUT_MS = 90000

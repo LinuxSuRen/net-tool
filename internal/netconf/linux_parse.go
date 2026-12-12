@@ -110,23 +110,36 @@ func parseNMDeviceShow(out string) []nmDevice {
 	return devices
 }
 
-// nmDHCP maps device → connection method from
-// `nmcli -t -f NAME,DEVICE,ipv4.method connection show`.
-func parseNMConnectionMethods(out string) map[string]bool {
-	dhcp := map[string]bool{}
+// parseNMRadio reads `nmcli -t -f WIFI radio`: the value may be printed bare
+// ("enabled") or as a "WIFI:enabled" pair depending on the nmcli version.
+func parseNMRadio(out string) bool {
 	for _, raw := range strings.Split(out, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" {
+		fields := splitTerse(strings.TrimRight(raw, "\r"))
+		if len(fields) == 0 {
 			continue
 		}
-		fields := splitTerse(line)
-		if len(fields) < 3 {
+		value := strings.TrimSpace(fields[len(fields)-1])
+		if value == "" {
 			continue
 		}
-		device, method := fields[1], fields[len(fields)-1]
-		dhcp[device] = method == "auto"
+		return value == "enabled"
 	}
-	return dhcp
+	return false
+}
+
+// parseNMMethod returns the method reported by a single
+// `nmcli -t -f ipv4.method connection show <name>` call, e.g. "auto".
+func parseNMMethod(out string) string {
+	for _, raw := range strings.Split(out, "\n") {
+		fields := splitTerse(strings.TrimRight(raw, "\r"))
+		if len(fields) == 0 {
+			continue
+		}
+		if value := strings.TrimSpace(fields[len(fields)-1]); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // nmWifi is one row of `nmcli -t -f ... device wifi list`.

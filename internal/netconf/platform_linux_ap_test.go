@@ -8,13 +8,18 @@ import (
 )
 
 // fakeRunner answers fixed outputs by full command string; anything unknown
-// fails the test loudly by returning an error.
+// fails the test loudly by returning an error. When calls is set every
+// command is recorded, so tests can assert on the exact nmcli arguments.
 type fakeRunner struct {
 	outputs map[string]string
+	calls   *[]string
 }
 
 func (f *fakeRunner) Run(name string, args ...string) (string, error) {
 	full := name + " " + strings.Join(args, " ")
+	if f.calls != nil {
+		*f.calls = append(*f.calls, full)
+	}
 	if out, ok := f.outputs[full]; ok {
 		return out, nil
 	}
@@ -30,9 +35,10 @@ GENERAL.CONNECTION:net-tool-ap
 func newAPManager(connectionList string) (*linuxManager, *DryRunner) {
 	query := &fakeRunner{outputs: map[string]string{
 		"nmcli -t -e no -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,GENERAL.MTU,GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS device show": deviceShowOut,
-		"nmcli -t -f NAME,DEVICE,ipv4.method connection show": "",
-		"nmcli -t -e no -f ACTIVE,SSID device wifi":           "",
-		"nmcli -t -f NAME connection show":                    connectionList,
+		"nmcli -t -f NAME,DEVICE,ipv4.method connection show":    "",
+		"nmcli -t -e no -f NAME,DEVICE connection show --active": "",
+		"nmcli -t -e no -f ACTIVE,SSID device wifi":              "",
+		"nmcli -t -f NAME connection show":                       connectionList,
 	}}
 	dry := &DryRunner{}
 	return &linuxManager{query: query, mutate: dry, hasNM: true}, dry

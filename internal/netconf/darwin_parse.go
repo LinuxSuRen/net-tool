@@ -244,6 +244,16 @@ func rssiToPercent(rssi int) int {
 	}
 }
 
+// parseDarwinAirportPower parses `networksetup -getairportpower <iface>`,
+// which prints e.g. "Wi-Fi Power (en0): On".
+func parseDarwinAirportPower(out string) bool {
+	line := strings.TrimSpace(out)
+	if _, value, ok := strings.Cut(line, "):"); ok {
+		line = value
+	}
+	return strings.EqualFold(strings.TrimSpace(line), "on")
+}
+
 // parseDarwinProxy parses `networksetup -getwebproxy`/`-getsecurewebproxy`.
 func parseDarwinProxy(out string) (enabled bool, host string, port int) {
 	for _, raw := range strings.Split(out, "\n") {
