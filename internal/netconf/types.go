@@ -56,6 +56,13 @@ type WifiNetwork struct {
 	Current  bool   `json:"current,omitempty"`
 }
 
+// WifiRadioState is the on/off state of the machine's Wi-Fi radio. A radio
+// that is switched off makes every other Wi-Fi operation fail in ways that
+// look like "no such network", so callers check this first and say so.
+type WifiRadioState struct {
+	Enabled bool `json:"enabled"`
+}
+
 // WifiAPOptions tunes a hotspot started via StartWifiAP. Zero values keep
 // WifiConnectOptions controls a single Wi-Fi join. Password is empty for an
 // open network; Attempts is the number of association tries (1..5).
@@ -86,13 +93,14 @@ type ProxyConfig struct {
 // Capabilities tells the UI which operations the current platform backend
 // actually supports, so it can hide or disable the rest instead of failing.
 type Capabilities struct {
-	SetIP    bool `json:"set_ip"`
-	SetDNS   bool `json:"set_dns"`
-	WifiScan bool `json:"wifi_scan"`
-	WifiJoin bool `json:"wifi_join"`
-	WifiAP   bool `json:"wifi_ap"`
-	Proxy    bool `json:"proxy"`
-	Hosts    bool `json:"hosts"`
+	SetIP     bool `json:"set_ip"`
+	SetDNS    bool `json:"set_dns"`
+	WifiScan  bool `json:"wifi_scan"`
+	WifiJoin  bool `json:"wifi_join"`
+	WifiRadio bool `json:"wifi_radio"`
+	WifiAP    bool `json:"wifi_ap"`
+	Proxy     bool `json:"proxy"`
+	Hosts     bool `json:"hosts"`
 }
 
 // HostEntry is one line of the hosts file. A line may map several hostnames

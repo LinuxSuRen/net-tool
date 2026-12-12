@@ -37,7 +37,7 @@ func (m *darwinManager) DryCommands() []string {
 }
 
 func (m *darwinManager) Capabilities() Capabilities {
-	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true, WifiJoin: true, Proxy: true, Hosts: true}
+	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true, WifiJoin: true, WifiRadio: true, Proxy: true, Hosts: true}
 }
 
 func (m *darwinManager) services() ([]string, error) {
@@ -328,6 +328,34 @@ func (m *darwinManager) defaultWifiService() (string, error) {
 		}
 	}
 	return "", newError(CodeNotFound, "no Wi-Fi service found")
+}
+
+// WifiRadio reports whether the AirPort interface is powered on. A powered
+// down interface makes scans return nothing at all, which otherwise looks
+// exactly like "there are no networks in range".
+func (m *darwinManager) WifiRadio() (WifiRadioState, error) {
+	iface, err := m.defaultWifiService()
+	if err != nil {
+		return WifiRadioState{}, err
+	}
+	out, err := m.query.Run("networksetup", "-getairportpower", iface)
+	if err != nil {
+		return WifiRadioState{}, err
+	}
+	return WifiRadioState{Enabled: parseDarwinAirportPower(out)}, nil
+}
+
+// SetWifiRadio powers the AirPort interface on or off.
+func (m *darwinManager) SetWifiRadio(enabled bool) error {
+	iface, err := m.defaultWifiService()
+	if err != nil {
+		return err
+	}
+	state := "off"
+	if enabled {
+		state = "on"
+	}
+	return errNil(m.mutate.Run("networksetup", "-setairportpower", iface, state))
 }
 
 func (m *darwinManager) Proxy(iface string) (ProxyConfig, error) {

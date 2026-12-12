@@ -175,6 +175,68 @@ var wifiAPStopCmd = &cobra.Command{
 	},
 }
 
+var (
+	wifiRadioDry bool
+)
+
+var wifiRadioCmd = &cobra.Command{
+	Use:   "radio [on|off]",
+	Short: "Show or switch the machine's Wi-Fi radio",
+	Long: `Show the Wi-Fi radio state, or switch it on or off.
+
+When the radio is switched off, scanning finds nothing and joining fails with
+"no network found" even though the network is well in range. Run this first
+when a Wi-Fi adapter looks dead.`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		mgr := newManager(wifiRadioDry)
+		if len(args) == 0 {
+			state, err := mgr.WifiRadio()
+			if err != nil {
+				return exitErr(cmd, err)
+			}
+			if outputJSON {
+				printJSON(cmd.OutOrStdout(), state)
+				return nil
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Wi-Fi radio: %s\n", radioLabel(state.Enabled))
+			return nil
+		}
+		enabled, ok := parseRadioArg(args[0])
+		if !ok {
+			return exitErr(cmd, &netconf.Error{Code: netconf.CodeInvalidArgument,
+				Err: fmt.Errorf("invalid radio state %q (use on or off)", args[0])})
+		}
+		if err := mgr.SetWifiRadio(enabled); err != nil {
+			return exitErr(cmd, err)
+		}
+		if wifiRadioDry {
+			reportDry(mgr)
+			return nil
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Wi-Fi radio turned %s\n", radioLabel(enabled))
+		return nil
+	},
+}
+
+func radioLabel(enabled bool) string {
+	if enabled {
+		return "on"
+	}
+	return "off"
+}
+
+// parseRadioArg accepts the words users actually type for a switch.
+func parseRadioArg(arg string) (enabled, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(arg)) {
+	case "on", "up", "enable", "enabled", "1", "true":
+		return true, true
+	case "off", "down", "disable", "disabled", "0", "false":
+		return false, true
+	}
+	return false, false
+}
+
 var wifiAPCmd = &cobra.Command{
 	Use:   "ap",
 	Short: "Start and stop a Wi-Fi hotspot (AP mode)",
@@ -198,6 +260,10 @@ func init() {
 	df.StringVar(&wifiDisconnectIface, "iface", "", "interface to disconnect (defaults to the connected Wi-Fi interface)")
 	df.BoolVar(&wifiDisconnectDry, "dry-run", false, "print the system commands instead of running them")
 	wifiCmd.AddCommand(wifiDisconnectCmd)
+
+	rf := wifiRadioCmd.Flags()
+	rf.BoolVar(&wifiRadioDry, "dry-run", false, "print the system commands instead of running them")
+	wifiCmd.AddCommand(wifiRadioCmd)
 
 	sf := wifiAPStartCmd.Flags()
 	sf.StringVar(&wifiAPIface, "iface", "", "interface to use (defaults to the platform's Wi-Fi interface)")

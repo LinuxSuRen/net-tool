@@ -52,6 +52,8 @@ func (s *Server) routes(webFS fs.FS) {
 	m.HandleFunc("POST /api/interfaces/{name}/ip", s.handleSetIP)
 	m.HandleFunc("POST /api/interfaces/{name}/dns", s.handleSetDNS)
 	m.HandleFunc("GET /api/wifi", s.handleWifiScan)
+	m.HandleFunc("GET /api/wifi/radio", s.handleWifiRadioGet)
+	m.HandleFunc("POST /api/wifi/radio", s.handleWifiRadioSet)
 	m.HandleFunc("POST /api/wifi/connect", s.handleWifiConnect)
 	m.HandleFunc("DELETE /api/wifi/connect", s.handleWifiDisconnect)
 	m.HandleFunc("GET /api/wifi/saved-password", s.handleWifiSavedPassword)
@@ -143,6 +145,35 @@ func (s *Server) handleWifiScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeData(w, http.StatusOK, nets)
+}
+
+func (s *Server) handleWifiRadioGet(w http.ResponseWriter, r *http.Request) {
+	state, err := s.mgr.WifiRadio()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, state)
+}
+
+func (s *Server) handleWifiRadioSet(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeError(w, err)
+		return
+	}
+	if body.Enabled == nil {
+		writeError(w, &netconf.Error{Code: netconf.CodeInvalidArgument,
+			Err: errors.New("enabled is required")})
+		return
+	}
+	if err := s.mgr.SetWifiRadio(*body.Enabled); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleWifiConnect(w http.ResponseWriter, r *http.Request) {

@@ -209,6 +209,17 @@ func scanLooksStale(nets []WifiNetwork, current string) bool {
 	return len(nets) == 0 || (len(nets) == 1 && nets[0].SSID == current)
 }
 
+// WifiRadio reports the Wi-Fi radio state. Windows exposes the switch only
+// through the WLAN API / airplane-mode UI, which net-tool does not drive.
+func (m *windowsManager) WifiRadio() (WifiRadioState, error) {
+	return WifiRadioState{}, newError(CodeUnsupported, "reading the Wi-Fi radio switch is not supported on Windows; use the Airplane mode / Wi-Fi toggle in Settings")
+}
+
+// SetWifiRadio is not supported on Windows for the same reason.
+func (m *windowsManager) SetWifiRadio(enabled bool) error {
+	return newError(CodeUnsupported, "changing the Wi-Fi radio switch is not supported on Windows; use the Airplane mode / Wi-Fi toggle in Settings")
+}
+
 func (m *windowsManager) ScanWifi() ([]WifiNetwork, error) {
 	current := m.currentSSID()
 	tries := m.scanTries

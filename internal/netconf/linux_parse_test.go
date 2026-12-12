@@ -59,14 +59,31 @@ GENERAL.CONNECTION:--
 	}
 }
 
-func TestParseNMConnectionMethods(t *testing.T) {
-	out := `Wired connection 1:eth0:auto
-HomeNet:wlan0:manual
-lo:lo:disabled
-`
-	got := parseNMConnectionMethods(out)
-	if !got["eth0"] || got["wlan0"] || got["lo"] {
-		t.Errorf("got = %#v", got)
+func TestParseNMMethod(t *testing.T) {
+	if got := parseNMMethod("ipv4.method:auto\n"); got != "auto" {
+		t.Errorf("method = %q", got)
+	}
+	if got := parseNMMethod("ipv4.method:manual\n"); got != "manual" {
+		t.Errorf("method = %q", got)
+	}
+	if got := parseNMMethod(""); got != "" {
+		t.Errorf("empty = %q", got)
+	}
+}
+
+func TestParseNMRadio(t *testing.T) {
+	// Both printed shapes exist across nmcli versions.
+	if !parseNMRadio("WIFI:enabled\n") {
+		t.Error("WIFI:enabled should be on")
+	}
+	if !parseNMRadio("enabled\n") {
+		t.Error("bare enabled should be on")
+	}
+	if parseNMRadio("WIFI:disabled\n") {
+		t.Error("WIFI:disabled should be off")
+	}
+	if parseNMRadio("") {
+		t.Error("empty output must not report an enabled radio")
 	}
 }
 
