@@ -48,3 +48,15 @@ jobs:
         run: npm run build
       - name: check output
         run: test -f web/dist/index.html
+
+  release-config:
+    name: goreleaser config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # 发布矩阵（GOOS/GOARCH/GOARM）只在打 tag 时才用得到，这里先做 schema 校验，
+      # 避免配置写错到发版当天才暴露。
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: "~> v2"
+          args: check

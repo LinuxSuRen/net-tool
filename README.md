@@ -40,11 +40,22 @@ Linux without NetworkManager degrades to a read-only view; mutating commands rep
 
 ## Install
 
-Prebuilt binaries for Linux, macOS and Windows (amd64 / arm64) are attached to [GitHub Releases](https://github.com/LinuxSuRen/net-tool/releases):
+Prebuilt binaries for Linux, macOS and Windows (amd64 / arm64) plus Linux 32-bit ARM (armv6 / armv7) are attached to [GitHub Releases](https://github.com/LinuxSuRen/net-tool/releases):
 
 ```bash
 curl -fsSL https://github.com/LinuxSuRen/net-tool/releases/download/v0.2.0/net-tool-0.2.0-linux-amd64.tar.gz | tar xz
 ./net-tool list
+```
+
+On 32-bit ARM boards pick the archive that matches the CPU: Raspberry Pi Zero/1 are ARMv6, Raspberry Pi 2/3 (32-bit OS) and most ARMv7 routers/dev boards are ARMv7.
+
+```bash
+# Replace VERSION with a release that ships 32-bit ARM builds (v0.2.2 and later)
+VERSION=0.2.2
+# ARMv6 (Raspberry Pi Zero / 1)
+curl -fsSL "https://github.com/LinuxSuRen/net-tool/releases/download/v$VERSION/net-tool-$VERSION-linux-armv6.tar.gz" | tar xz
+# ARMv7 (Raspberry Pi 2+ 32-bit OS, most ARMv7 routers/dev boards)
+curl -fsSL "https://github.com/LinuxSuRen/net-tool/releases/download/v$VERSION/net-tool-$VERSION-linux-armv7.tar.gz" | tar xz
 ```
 
 With a Go toolchain (the web UI is embedded in releases; building from source needs Node for the frontend, see Development):

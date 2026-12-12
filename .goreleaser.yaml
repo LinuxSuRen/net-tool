@@ -14,15 +14,25 @@ builds:
     binary: net-tool
     env: [CGO_ENABLED=0]
     goos: [linux, darwin, windows]
-    goarch: [amd64, arm64]
+    goarch: [amd64, arm64, arm]
+    # 32 位 ARM 分发：GOARM=6 覆盖树莓派 Zero/1 等 ARMv6 设备，
+    # GOARM=7 覆盖树莓派 2/3（32 位系统）与各类 ARMv7 路由器、开发板。
+    goarm: ["6", "7"]
+    ignore:
+      # Go 官方工具链已不提供 darwin/windows 的 32 位 ARM 目标
+      - goos: darwin
+        goarch: arm
+      - goos: windows
+        goarch: arm
     ldflags:
       - -s -w -X main.version={{.Version}} -X main.commit={{.FullCommit}}
 
 archives:
   - id: net-tool
     formats: [tar.gz]
+    # 32 位 ARM 需要带上 GOARM 版本号（armv6/armv7），否则两个包会重名
     name_template: >-
-      {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}
+      {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}
     format_overrides:
       - goos: windows
         formats: [zip]
