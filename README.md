@@ -31,12 +31,13 @@ Every OS buries the same handful of settings behind different tools: `networkset
 | Interfaces, IP, gateway, DNS | `networksetup` + `ifconfig` | PowerShell `Get-Net*` (JSON) | NetworkManager (`nmcli`); read-only fallback via `ip` + `resolv.conf` |
 | Static IP / DHCP | `networksetup -setmanual/-setdhcp` | `netsh interface ipv4` | `nmcli connection modify` |
 | DNS servers | `networksetup -setdnsservers` | `netsh interface ipv4 set dnsservers` | `nmcli connection modify` |
-| Wi-Fi scan / join | `airport -s` / `networksetup -setairportnetwork` | `netsh wlan show networks` / WLAN profile | `nmcli device wifi` |
+| Wi-Fi scan | `airport -s` | `netsh wlan show networks` | `nmcli device wifi`; wpa_supplicant’s control interface when NetworkManager is absent |
+| Wi-Fi join | `networksetup -setairportnetwork` | WLAN profile | `nmcli device wifi connect` |
 | Wi-Fi hotspot (AP) | — | — | `nmcli connection` (AP mode + shared) |
 | Hosts file | `/etc/hosts` | `%SystemRoot%\System32\drivers\etc\hosts` | `/etc/hosts` |
 | Desktop proxy | per network service | WinINET registry (per user) | GNOME `gsettings` |
 
-Linux without NetworkManager degrades to a read-only view; mutating commands report `unsupported` instead of guessing. Wi-Fi passwords passed on the `nmcli` command line are visible to other local users via `/proc` — prefer the prompt (`net-tool wifi connect <ssid>` without `--password`).
+Linux without NetworkManager degrades to a read-only view; mutating commands report `unsupported` instead of guessing. Wi-Fi scanning still works when wpa_supplicant manages the adapter (netplan + systemd-networkd images, for example) because net-tool reads the BSS table through wpa_supplicant’s control interface; joining a network there remains the OS's job. Wi-Fi passwords passed on the `nmcli` command line are visible to other local users via `/proc` — prefer the prompt (`net-tool wifi connect <ssid>` without `--password`).
 
 ## Install
 
