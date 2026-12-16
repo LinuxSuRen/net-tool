@@ -98,8 +98,9 @@ export function setDNS(name, config) {
   return request(`/api/interfaces/${encodeURIComponent(name)}/dns`, { method: 'POST', body: config })
 }
 
-export function scanWifi() {
-  return request('/api/wifi')
+export function scanWifi(iface) {
+  const query = iface ? `?interface=${encodeURIComponent(iface)}` : ''
+  return request('/api/wifi' + query)
 }
 
 // A Wi-Fi join can include several association attempts, so give it more

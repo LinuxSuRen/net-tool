@@ -37,7 +37,10 @@ func (m *darwinManager) DryCommands() []string {
 }
 
 func (m *darwinManager) Capabilities() Capabilities {
-	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true, WifiJoin: true, Proxy: true, Hosts: true}
+	// airport/system_profiler scan the machine-wide Wi-Fi; there is no
+	// per-adapter scan to offer in the UI.
+	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true,
+		WifiInterfaceSelect: false, WifiJoin: true, Proxy: true, Hosts: true}
 }
 
 func (m *darwinManager) services() ([]string, error) {
@@ -187,7 +190,8 @@ func airportPath() string {
 	return ""
 }
 
-func (m *darwinManager) ScanWifi() ([]WifiNetwork, error) {
+func (m *darwinManager) ScanWifi(iface string) ([]WifiNetwork, error) {
+	_ = iface // airport/system_profiler scan the machine-wide Wi-Fi
 	// The airport CLI is deprecated and on macOS 15+ returns no rows even
 	// for root; try it first for older systems, then fall back to
 	// system_profiler which still lists Wi-Fi networks.

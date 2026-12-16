@@ -48,8 +48,7 @@ func (m *linuxManager) SavedWifiPassword(iface, ssid string) (string, error) {
 }
 
 func (m *linuxManager) WifiSecurity(iface, ssid string) string {
-	_ = iface
-	nets, err := m.ScanWifi()
+	nets, err := m.ScanWifi(iface)
 	if err != nil {
 		return ""
 	}

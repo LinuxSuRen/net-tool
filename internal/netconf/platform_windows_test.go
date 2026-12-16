@@ -77,7 +77,7 @@ func TestScanWifiRetriesWhenOnlyCurrentNetworkVisible(t *testing.T) {
 		scanTries:   3,
 		scanTrigger: func() error { triggers++; return nil },
 	}
-	nets, err := mgr.ScanWifi()
+	nets, err := mgr.ScanWifi("")
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
@@ -105,11 +105,40 @@ func TestScanWifiKeepsFullListWithoutRetry(t *testing.T) {
 		return "", newError(CodeCommandFailed, "unexpected query: %s", full)
 	})
 	mgr := &windowsManager{query: query, scanTries: 3}
-	if _, err := mgr.ScanWifi(); err != nil {
+	if _, err := mgr.ScanWifi(""); err != nil {
 		t.Fatalf("scan: %v", err)
 	}
 	if scans != 1 {
 		t.Errorf("scan calls = %d, want 1", scans)
+	}
+}
+
+func TestScanWifiScopesToSelectedInterface(t *testing.T) {
+	var calls []string
+	query := wlanFakeRunner(func(_ string, args ...string) (string, error) {
+		full := strings.Join(args, " ")
+		calls = append(calls, full)
+		switch {
+		case strings.Contains(full, "show interfaces"):
+			return associatedOut, nil
+		case strings.Contains(full, "show networks"):
+			return wpa3ScanOut, nil
+		}
+		return "", newError(CodeCommandFailed, "unexpected query: %s", full)
+	})
+	mgr := &windowsManager{query: query, scanTries: 1}
+
+	if _, err := mgr.ScanWifi("WLAN2"); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	scoped := false
+	for _, call := range calls {
+		if strings.Contains(call, "interface=WLAN2") {
+			scoped = true
+		}
+	}
+	if !scoped {
+		t.Errorf("calls = %v, want interface=WLAN2", calls)
 	}
 }
 
