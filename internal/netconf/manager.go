@@ -55,6 +55,9 @@ const (
 	CodeUnsupported      = "unsupported"
 	CodePermissionDenied = "permission_denied"
 	CodeCommandFailed    = "command_failed"
+	// CodeRadioDisabled means the Wi-Fi radio switch is off, so no scan or
+	// join can succeed until it is turned back on.
+	CodeRadioDisabled = "wifi_radio_disabled"
 )
 
 // Error wraps an operation failure with a stable code.
@@ -93,6 +96,12 @@ type Manager interface {
 	// scopes the scan to one wireless adapter; "" means the platform default
 	// (all adapters on managers that merge them).
 	ScanWifi(iface string) ([]WifiNetwork, error)
+	// WifiRadio reports whether the Wi-Fi radio is switched on. Scanning or
+	// joining while it is off fails with a misleading "no such network", so
+	// ConnectWifi and ScanWifi report the radio state instead of guessing.
+	WifiRadio() (WifiRadioState, error)
+	// SetWifiRadio switches the Wi-Fi radio on or off.
+	SetWifiRadio(enabled bool) error
 	// ConnectWifi joins ssid; iface is Interface.Name or "". opts controls
 	// the password and how many times to retry a failed association.
 	ConnectWifi(iface, ssid string, opts WifiConnectOptions) error
