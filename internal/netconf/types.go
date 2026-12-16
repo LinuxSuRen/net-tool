@@ -89,10 +89,13 @@ type Capabilities struct {
 	SetIP    bool `json:"set_ip"`
 	SetDNS   bool `json:"set_dns"`
 	WifiScan bool `json:"wifi_scan"`
-	WifiJoin bool `json:"wifi_join"`
-	WifiAP   bool `json:"wifi_ap"`
-	Proxy    bool `json:"proxy"`
-	Hosts    bool `json:"hosts"`
+	// WifiInterfaceSelect reports whether ScanWifi can be scoped to one
+	// adapter, so the UI can offer a picker when the machine has several.
+	WifiInterfaceSelect bool `json:"wifi_interface_select"`
+	WifiJoin            bool `json:"wifi_join"`
+	WifiAP              bool `json:"wifi_ap"`
+	Proxy               bool `json:"proxy"`
+	Hosts               bool `json:"hosts"`
 }
 
 // HostEntry is one line of the hosts file. A line may map several hostnames

@@ -137,7 +137,9 @@ func (s *Server) handleSetDNS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWifiScan(w http.ResponseWriter, r *http.Request) {
-	nets, err := s.mgr.ScanWifi()
+	// ?interface= scopes the scan to one wireless adapter when the machine
+	// has more than one; omitted, the platform default is used.
+	nets, err := s.mgr.ScanWifi(r.URL.Query().Get("interface"))
 	if err != nil {
 		writeError(w, err)
 		return
