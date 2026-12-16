@@ -89,8 +89,10 @@ type Manager interface {
 	// SetDNS sets manual resolver servers or returns the interface to
 	// automatic DNS.
 	SetDNS(name string, cfg DNSConfig) error
-	// ScanWifi lists visible wireless networks.
-	ScanWifi() ([]WifiNetwork, error)
+	// ScanWifi lists visible wireless networks. iface is Interface.Name and
+	// scopes the scan to one wireless adapter; "" means the platform default
+	// (all adapters on managers that merge them).
+	ScanWifi(iface string) ([]WifiNetwork, error)
 	// ConnectWifi joins ssid; iface is Interface.Name or "". opts controls
 	// the password and how many times to retry a failed association.
 	ConnectWifi(iface, ssid string, opts WifiConnectOptions) error

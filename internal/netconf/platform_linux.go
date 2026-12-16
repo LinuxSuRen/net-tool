@@ -42,13 +42,14 @@ func (m *linuxManager) DryCommands() []string {
 
 func (m *linuxManager) Capabilities() Capabilities {
 	return Capabilities{
-		SetIP:    m.hasNM,
-		SetDNS:   m.hasNM,
-		WifiScan: m.hasNM,
-		WifiJoin: m.hasNM,
-		WifiAP:   m.hasNM,
-		Proxy:    hasGsettings(),
-		Hosts:    true,
+		SetIP:               m.hasNM,
+		SetDNS:              m.hasNM,
+		WifiScan:            m.hasNM,
+		WifiInterfaceSelect: m.hasNM,
+		WifiJoin:            m.hasNM,
+		WifiAP:              m.hasNM,
+		Proxy:               hasGsettings(),
+		Hosts:               true,
 	}
 }
 
@@ -78,7 +79,17 @@ func (m *linuxManager) interfacesNM() ([]Interface, error) {
 		dhcpByDevice = parseNMConnectionMethods(out)
 	}
 
-	activeSSID := m.activeWifiSSID()
+	// Each wireless device can be associated with a different network, so
+	// resolve the SSID per device instead of sharing one machine-wide value.
+	ssidByDevice := map[string]string{}
+	for _, dev := range devices {
+		if linuxClassify(dev.Type) != "wifi" || dev.Connection == "" {
+			continue
+		}
+		if ssid := m.connectionSSID(dev.Connection); ssid != "" {
+			ssidByDevice[dev.Device] = ssid
+		}
+	}
 
 	result := make([]Interface, 0, len(devices))
 	for _, dev := range devices {
@@ -103,23 +114,24 @@ func (m *linuxManager) interfacesNM() ([]Interface, error) {
 			}
 			iface.IPs = append(iface.IPs, info)
 		}
-		if iface.Type == "wifi" && activeSSID != "" {
-			iface.SSID = activeSSID
+		if iface.Type == "wifi" {
+			iface.SSID = ssidByDevice[dev.Device]
 		}
 		result = append(result, iface)
 	}
 	return result, nil
 }
 
-// activeWifiSSID returns the SSID of the active wifi connection.
-func (m *linuxManager) activeWifiSSID() string {
-	out, err := m.query.Run("nmcli", "-t", "-e", "no", "-f", "ACTIVE,SSID", "device", "wifi")
+// connectionSSID returns the SSID of one NetworkManager connection profile.
+// nmcli escapes separators inside values, so SSIDs containing ':' survive.
+func (m *linuxManager) connectionSSID(connection string) string {
+	out, err := m.query.Run("nmcli", "-t", "-f", "802-11-wireless.ssid", "connection", "show", connection)
 	if err != nil {
 		return ""
 	}
 	for _, raw := range strings.Split(out, "\n") {
-		fields := splitTerse(strings.TrimSpace(raw))
-		if len(fields) >= 2 && fields[0] == "yes" && fields[1] != "" {
+		fields := splitTerse(strings.TrimRight(raw, "\r"))
+		if len(fields) >= 2 && fields[0] == "802-11-wireless.ssid" {
 			return fields[1]
 		}
 	}
@@ -254,20 +266,28 @@ func (m *linuxManager) SetDNS(name string, cfg DNSConfig) error {
 	return errNil(m.mutate.Run("nmcli", "connection", "up", connection))
 }
 
-func (m *linuxManager) ScanWifi() ([]WifiNetwork, error) {
+func (m *linuxManager) ScanWifi(iface string) ([]WifiNetwork, error) {
 	if !m.hasNM {
 		return nil, newError(CodeUnsupported, "NetworkManager (nmcli) not found; Wi-Fi scanning is unavailable")
 	}
-	// ACTIVE replaced INUSE in newer nmcli; try the modern field first.
-	out, err := m.query.Run("nmcli", "-t", "-e", "no",
-		"-f", "SSID,BSSID,CHAN,SIGNAL,SECURITY,ACTIVE", "device", "wifi", "list")
+	// Keep nmcli's value escaping: a BSSID contains colons, and with escaping
+	// off those colons split the row into extra fields, shifting signal,
+	// security and channel onto BSSID fragments.
+	args := func(activeField string) []string {
+		list := []string{"-t", "-f", "SSID,BSSID,CHAN,SIGNAL,SECURITY," + activeField,
+			"device", "wifi", "list"}
+		if iface != "" {
+			list = append(list, "ifname", iface)
+		}
+		return list
+	}
+	// ACTIVE replaced IN-USE in newer nmcli; try the modern field first.
+	out, err := m.query.Run("nmcli", args("ACTIVE")...)
 	if err != nil {
-		out, err = m.query.Run("nmcli", "-t", "-e", "no",
-			"-f", "SSID,BSSID,CHAN,SIGNAL,SECURITY,INUSE", "device", "wifi", "list")
+		out, err = m.query.Run("nmcli", args("IN-USE")...)
 		if err != nil {
 			return nil, err
 		}
-		return parseNMWifiList(out, true), nil
 	}
 	return parseNMWifiList(out, true), nil
 }
