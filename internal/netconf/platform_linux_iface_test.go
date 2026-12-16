@@ -56,7 +56,7 @@ GENERAL.CONNECTION:Wired
 func TestInterfacesResolveSSIDPerDevice(t *testing.T) {
 	runner := &wifiIfaceRunner{outputs: map[string]string{
 		"nmcli -t -e no -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,GENERAL.MTU,GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS device show": twoWifiDeviceShow,
-		"nmcli -t -f NAME,DEVICE,ipv4.method connection show":      "",
+		"nmcli -t -e no -f NAME,DEVICE connection show --active":   "",
 		"nmcli -t -f 802-11-wireless.ssid connection show HomeNet": `802-11-wireless.ssid:HomeNet`,
 		"nmcli -t -f 802-11-wireless.ssid connection show LabNet":  `802-11-wireless.ssid:LabNet`,
 	}}
@@ -89,7 +89,8 @@ func TestInterfacesResolveSSIDPerDevice(t *testing.T) {
 func TestScanWifiOnSelectedInterface(t *testing.T) {
 	key := "nmcli -t -f SSID,BSSID,CHAN,SIGNAL,SECURITY,ACTIVE device wifi list ifname wlan1"
 	runner := &wifiIfaceRunner{outputs: map[string]string{
-		key: `HomeNet:48\:D6\:82\:C4\:F3\:64:36:80:WPA2:yes`,
+		"nmcli -t -f WIFI radio": "enabled",
+		key:                      `HomeNet:48\:D6\:82\:C4\:F3\:64:36:80:WPA2:yes`,
 	}}
 	mgr := &linuxManager{query: runner, mutate: &DryRunner{}, hasNM: true}
 
@@ -107,13 +108,17 @@ func TestScanWifiOnSelectedInterface(t *testing.T) {
 	if net.Channel != "36" || net.Signal != 80 || net.Security != "WPA2" || !net.Current {
 		t.Errorf("row misparsed: %+v", net)
 	}
-	if len(runner.calls) != 1 || !strings.Contains(runner.calls[0], "ifname wlan1") {
-		t.Errorf("calls = %v", runner.calls)
-	}
+	scoped := false
 	for _, call := range runner.calls {
 		if strings.Contains(call, "-e no") {
 			t.Errorf("nmcli escaping was disabled: %s", call)
 		}
+		if strings.Contains(call, "device wifi list") {
+			scoped = strings.Contains(call, "ifname wlan1")
+		}
+	}
+	if !scoped {
+		t.Errorf("calls = %v, want a scan scoped to wlan1", runner.calls)
 	}
 }
 
@@ -125,7 +130,8 @@ func TestScanWifiFallsBackToOlderActiveField(t *testing.T) {
 	runner := &wifiIfaceRunner{
 		fail: map[string]bool{activeKey: true},
 		outputs: map[string]string{
-			inuseKey: `HomeNet:48\:D6\:82\:C4\:F3\:64:36:80:WPA2:*`,
+			"nmcli -t -f WIFI radio": "enabled",
+			inuseKey:                 `HomeNet:48\:D6\:82\:C4\:F3\:64:36:80:WPA2:*`,
 		},
 	}
 	mgr := &linuxManager{query: runner, mutate: &DryRunner{}, hasNM: true}

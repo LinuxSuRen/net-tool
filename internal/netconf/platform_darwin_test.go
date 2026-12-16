@@ -15,6 +15,22 @@ func (c cmdRunner) Run(name string, _ ...string) (string, error) {
 	return c[filepath.Base(name)], nil
 }
 
+// radioRunner distinguishes commands by their full argv, which is needed to
+// tell the service-order query from the airport-power query.
+type radioRunner struct {
+	outputs map[string]string
+	calls   []string
+}
+
+func (r *radioRunner) Run(name string, args ...string) (string, error) {
+	full := filepath.Base(name) + " " + strings.Join(args, " ")
+	r.calls = append(r.calls, full)
+	if out, ok := r.outputs[full]; ok {
+		return out, nil
+	}
+	return "", newError(CodeCommandFailed, "unexpected command in test: %s", full)
+}
+
 const airportWarning = "WARNING: The airport command line tool is deprecated and will be removed in a future release."
 
 const sysprofFixture = `Wi-Fi:
@@ -57,6 +73,36 @@ func TestDarwinScanWifiAirportRows(t *testing.T) {
 	}
 	if len(nets) != 1 || nets[0].SSID != "Home" || nets[0].Signal != 90 {
 		t.Errorf("nets = %+v", nets)
+	}
+}
+
+func TestDarwinWifiRadioUsesDevice(t *testing.T) {
+	const order = `Network services (2, least to most priority)
+(1) Wi-Fi
+(Hardware Port: Wi-Fi, Device: en0, Ethernet Address: aa:bb:cc:dd:ee:ff)
+
+(2) Ethernet
+(Hardware Port: Ethernet, Device: en5, Ethernet Address: 11:22:33:44:55:66)
+`
+	query := &radioRunner{outputs: map[string]string{
+		"networksetup -listnetworkserviceorder": order,
+		"networksetup -getairportpower en0":     "Wi-Fi Power (en0): On\n",
+	}}
+	dry := &DryRunner{}
+	mgr := &darwinManager{query: query, mutate: dry}
+
+	state, err := mgr.WifiRadio()
+	if err != nil {
+		t.Fatalf("radio: %v", err)
+	}
+	if !state.Enabled {
+		t.Errorf("state = %+v", state)
+	}
+	if err := mgr.SetWifiRadio(false); err != nil {
+		t.Fatalf("set radio: %v", err)
+	}
+	if len(dry.Commands) != 1 || dry.Commands[0] != "networksetup -setairportpower en0 off" {
+		t.Errorf("commands = %v", dry.Commands)
 	}
 }
 
