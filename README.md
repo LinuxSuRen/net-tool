@@ -96,6 +96,9 @@ net-tool wifi list --iface wlx6c1ff7f84901  # scan one of several wireless adapt
 net-tool wifi connect "HomeNet"              # password prompt (input hidden)
 net-tool wifi connect "HomeNet" --attempts 5 # retry a failed association up to 5 times
 net-tool wifi disconnect                     # leave the current network
+net-tool wifi radio                          # show the Wi-Fi radio switch
+net-tool wifi radio off                      # switch the radio off
+net-tool wifi radio on                       # switch it back on
 ```
 
 When the machine has more than one wireless adapter, `--iface` scopes the scan
@@ -103,6 +106,13 @@ to that adapter; without it the platform default (or a merged list) is used.
 The Web UI shows an adapter picker in the same situation and remembers the
 choice, and the selected adapter is also used for connect/disconnect. macOS
 scans the machine-wide Wi-Fi, so no picker is offered there.
+
+When the radio is switched off, a scan finds nothing and a join fails with
+"no network found" even though the network is in range. net-tool now reports
+that state as `wifi_radio_disabled` (HTTP 409) instead of blaming the SSID or
+the password, and the Web UI offers a Wi-Fi switch. Radio control needs
+NetworkManager on Linux and `networksetup` on macOS; Windows reports
+`unsupported` and keeps its own Airplane-mode toggle.
 
 On Windows, net-tool detects WPA3-Personal networks (SAE with transition mode)
 from the scan and waits until the adapter is really associated before reporting
@@ -189,7 +199,7 @@ sudo net-tool serve
 # net-tool web UI: http://127.0.0.1:8190
 ```
 
-The page offers the same four areas as the CLI — interfaces (edit IP/DNS in a dialog), Wi-Fi (scan, connect, disconnect and password recovery), hosts, proxy — in Chinese, and disables what the current platform backend cannot do. On machines with several wireless adapters the Wi-Fi tab shows an adapter picker (the choice is remembered) and scopes scan/connect/disconnect to it. The selected tab, each list's name/type/status filters and the chosen sort column/direction are kept in the browser's `localStorage` and restored after a reload; use 重置 to clear a view's filters and sorting. Wi-Fi scanning retries briefly if Windows reports only the currently connected network right after a join, so the full list stays visible. The server binds `127.0.0.1` only; pass `--addr` deliberately if you really need another interface (changing network settings is a privileged operation — keep it local or tunnel it). If port `8190` is already taken, the next free consecutive port is tried automatically (up to 100) and the actual URL is printed; pass `--no-drift` to fail on a conflict instead. The REST API it serves is the same one the CLI capabilities map to, with `{"data": ...}` envelopes and stable error codes (`invalid_argument`, `not_found`, `unsupported`, `permission_denied`, `command_failed`); `GET /api/wifi?interface=<name>` scopes the scan to one adapter.
+The page offers the same four areas as the CLI — interfaces (edit IP/DNS in a dialog), Wi-Fi (scan, connect, disconnect and password recovery), hosts, proxy — in Chinese, and disables what the current platform backend cannot do. On machines with several wireless adapters the Wi-Fi tab shows an adapter picker (the choice is remembered) and scopes scan/connect/disconnect to it; a Wi-Fi switch reports and controls a radio that the OS may have turned off. The selected tab, each list's name/type/status filters and the chosen sort column/direction are kept in the browser's `localStorage` and restored after a reload; use 重置 to clear a view's filters and sorting. Wi-Fi scanning retries briefly if Windows reports only the currently connected network right after a join, so the full list stays visible. The server binds `127.0.0.1` only; pass `--addr` deliberately if you really need another interface (changing network settings is a privileged operation — keep it local or tunnel it). If port `8190` is already taken, the next free consecutive port is tried automatically (up to 100) and the actual URL is printed; pass `--no-drift` to fail on a conflict instead. The REST API it serves is the same one the CLI capabilities map to, with `{"data": ...}` envelopes and stable error codes (`invalid_argument`, `not_found`, `unsupported`, `permission_denied`, `command_failed`); `GET /api/wifi?interface=<name>` scopes the scan to one adapter, and `GET/POST /api/wifi/radio` reads or switches the radio.
 
 ## Development
 
