@@ -22,6 +22,9 @@ type fakeManager struct {
 	lastDNS         map[string]netconf.DNSConfig
 	lastWifi        string
 	lastScanIface   string
+	radio           netconf.WifiRadioState
+	radioErr        error
+	lastRadio       *bool
 	lastAttempts    int
 	lastDisconnect  string
 	lastAP          string
@@ -56,6 +59,13 @@ func (f *fakeManager) ScanWifi(iface string) ([]netconf.WifiNetwork, error) {
 		return nil, f.scanErr
 	}
 	return []netconf.WifiNetwork{{SSID: "Home", Signal: 80, Security: "WPA2"}}, nil
+}
+func (f *fakeManager) WifiRadio() (netconf.WifiRadioState, error) {
+	return f.radio, f.radioErr
+}
+func (f *fakeManager) SetWifiRadio(enabled bool) error {
+	f.lastRadio = &enabled
+	return nil
 }
 func (f *fakeManager) ConnectWifi(iface, ssid string, opts netconf.WifiConnectOptions) error {
 	f.lastWifi = ssid + "/" + opts.Password + "@" + iface
@@ -92,7 +102,7 @@ func (f *fakeManager) SetProxy(iface string, cfg netconf.ProxyConfig) error {
 }
 func (f *fakeManager) Capabilities() netconf.Capabilities {
 	return netconf.Capabilities{SetIP: true, SetDNS: true, WifiScan: true,
-		WifiInterfaceSelect: true, WifiJoin: true, Proxy: true, Hosts: true}
+		WifiInterfaceSelect: true, WifiRadio: true, WifiJoin: true, Proxy: true, Hosts: true}
 }
 
 type errStr string
@@ -218,6 +228,46 @@ func TestWifiEndpoints(t *testing.T) {
 	rec, _ = doJSON(t, srv, http.MethodDelete, "/api/wifi/connect?interface=bad", "")
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("failed disconnect code = %d", rec.Code)
+	}
+}
+
+func TestWifiRadioEndpoints(t *testing.T) {
+	srv, mgr, _ := newTestServer(t)
+	mgr.radio = netconf.WifiRadioState{Enabled: true}
+
+	rec, body := doJSON(t, srv, http.MethodGet, "/api/wifi/radio", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("radio code = %d body = %v", rec.Code, body)
+	}
+	data, _ := body["data"].(map[string]any)
+	if data["enabled"] != true {
+		t.Errorf("radio data = %v", body["data"])
+	}
+
+	rec, _ = doJSON(t, srv, http.MethodPost, "/api/wifi/radio", `{"enabled":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set radio code = %d", rec.Code)
+	}
+	if mgr.lastRadio == nil || *mgr.lastRadio {
+		t.Errorf("lastRadio = %v", mgr.lastRadio)
+	}
+
+	rec, _ = doJSON(t, srv, http.MethodPost, "/api/wifi/radio", `{}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("missing enabled code = %d", rec.Code)
+	}
+
+	mgr.radioErr = &netconf.Error{Code: netconf.CodeUnsupported, Err: errStr("no radio switch")}
+	rec, _ = doJSON(t, srv, http.MethodGet, "/api/wifi/radio", "")
+	if rec.Code != http.StatusNotImplemented {
+		t.Errorf("unsupported radio code = %d", rec.Code)
+	}
+
+	// A scan while the radio is off is a state conflict, not a server error.
+	mgr.scanErr = &netconf.Error{Code: netconf.CodeRadioDisabled, Err: errStr("radio off")}
+	rec, _ = doJSON(t, srv, http.MethodGet, "/api/wifi", "")
+	if rec.Code != http.StatusConflict {
+		t.Errorf("disabled-radio scan code = %d", rec.Code)
 	}
 }
 

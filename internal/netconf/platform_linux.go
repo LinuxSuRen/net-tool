@@ -61,6 +61,7 @@ func (m *linuxManager) Capabilities() Capabilities {
 		SetDNS:              m.hasNM,
 		WifiScan:            m.hasNM || (m.wpa != nil && m.wpa.available()),
 		WifiInterfaceSelect: m.hasNM,
+		WifiRadio:           m.hasNM,
 		WifiJoin:            m.hasNM,
 		WifiAP:              m.hasNM,
 		Proxy:               hasGsettings(),
@@ -89,10 +90,7 @@ func (m *linuxManager) interfacesNM() ([]Interface, error) {
 	}
 	devices := parseNMDeviceShow(out)
 
-	dhcpByDevice := map[string]bool{}
-	if out, err := m.query.Run("nmcli", "-t", "-f", "NAME,DEVICE,ipv4.method", "connection", "show"); err == nil {
-		dhcpByDevice = parseNMConnectionMethods(out)
-	}
+	dhcpByDevice := m.activeConnectionMethods()
 
 	// Each wireless device can be associated with a different network, so
 	// resolve the SSID per device instead of sharing one machine-wide value.
@@ -135,6 +133,35 @@ func (m *linuxManager) interfacesNM() ([]Interface, error) {
 		result = append(result, iface)
 	}
 	return result, nil
+}
+
+// activeConnectionMethods maps device -> "is the connection DHCP?" by asking
+// every active profile for its ipv4.method. `nmcli connection show` rejects
+// the ipv4.method field in a combined query (it only accepts connection
+// properties for one named connection), and the failure used to be swallowed,
+// which made every interface look static. Each active profile therefore gets
+// its own cheap lookup.
+func (m *linuxManager) activeConnectionMethods() map[string]bool {
+	dhcp := map[string]bool{}
+	out, err := m.query.Run("nmcli", "-t", "-e", "no",
+		"-f", "NAME,DEVICE", "connection", "show", "--active")
+	if err != nil {
+		return dhcp
+	}
+	for _, raw := range strings.Split(out, "\n") {
+		fields := splitTerse(strings.TrimRight(raw, "\r"))
+		if len(fields) < 2 || fields[1] == "" {
+			continue
+		}
+		name, device := fields[0], fields[1]
+		method, err := m.query.Run("nmcli", "-t", "-f", "ipv4.method",
+			"connection", "show", name)
+		if err != nil {
+			continue
+		}
+		dhcp[device] = parseNMMethod(method) == "auto"
+	}
+	return dhcp
 }
 
 // connectionSSID returns the SSID of one NetworkManager connection profile.
@@ -292,6 +319,9 @@ func (m *linuxManager) ScanWifi(iface string) ([]WifiNetwork, error) {
 		return nil, newError(CodeUnsupported,
 			"neither NetworkManager (nmcli) nor a wpa_supplicant-managed Wi-Fi adapter was found; Wi-Fi scanning is unavailable")
 	}
+	if err := m.requireWifiRadio(); err != nil {
+		return nil, err
+	}
 	// Keep nmcli's value escaping: a BSSID contains colons, and with escaping
 	// off those colons split the row into extra fields, shifting signal,
 	// security and channel onto BSSID fragments.
@@ -314,12 +344,56 @@ func (m *linuxManager) ScanWifi(iface string) ([]WifiNetwork, error) {
 	return parseNMWifiList(out, true), nil
 }
 
+// WifiRadio reports whether the Wi-Fi radio is switched on. NetworkManager
+// keeps this switch per machine and remembers it across reboots, so a radio
+// left off in an earlier session makes every Wi-Fi operation look broken.
+func (m *linuxManager) WifiRadio() (WifiRadioState, error) {
+	if !m.hasNM {
+		return WifiRadioState{}, newError(CodeUnsupported, "NetworkManager (nmcli) not found; the Wi-Fi radio cannot be read")
+	}
+	out, err := m.query.Run("nmcli", "-t", "-f", "WIFI", "radio")
+	if err != nil {
+		return WifiRadioState{}, err
+	}
+	return WifiRadioState{Enabled: parseNMRadio(out)}, nil
+}
+
+// SetWifiRadio switches the Wi-Fi radio on or off.
+func (m *linuxManager) SetWifiRadio(enabled bool) error {
+	if !m.hasNM {
+		return newError(CodeUnsupported, "NetworkManager (nmcli) not found; the Wi-Fi radio cannot be changed")
+	}
+	state := "off"
+	if enabled {
+		state = "on"
+	}
+	return errNil(m.mutate.Run("nmcli", "radio", "wifi", state))
+}
+
+// requireWifiRadio turns "the radio is off" into an actionable error instead
+// of letting every later nmcli call report a missing network. Unknown state
+// (an old nmcli, a query failure) is not fatal: nmcli still gets its say.
+func (m *linuxManager) requireWifiRadio() error {
+	state, err := m.WifiRadio()
+	if err != nil {
+		return nil
+	}
+	if !state.Enabled {
+		return newError(CodeRadioDisabled,
+			"Wi-Fi radio is switched off, so no network can be found; turn it on with: net-tool wifi radio on")
+	}
+	return nil
+}
+
 func (m *linuxManager) ConnectWifi(iface, ssid string, opts WifiConnectOptions) error {
 	if !m.hasNM {
 		return newError(CodeUnsupported, "NetworkManager (nmcli) not found; joining Wi-Fi is unavailable")
 	}
 	if !validSSID(ssid) {
 		return newError(CodeInvalidArgument, "invalid SSID %q", ssid)
+	}
+	if err := m.requireWifiRadio(); err != nil {
+		return err
 	}
 	args := []string{"device", "wifi", "connect", ssid}
 	if opts.Password != "" {
