@@ -51,7 +51,7 @@ func TestDarwinScanWifiAirportRows(t *testing.T) {
 		"airport": "     SSID BSSID             RSSI CHANNEL HT CC SECURITY\n" +
 			"     Home aa:bb:cc:dd:ee:ff -55  6       Y  US WPA2(PSK/AES)",
 	}}
-	nets, err := m.ScanWifi()
+	nets, err := m.ScanWifi("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestDarwinScanWifiSystemProfilerFallback(t *testing.T) {
 		"airport":         airportWarning,
 		"system_profiler": sysprofFixture,
 	}}
-	nets, err := m.ScanWifi()
+	nets, err := m.ScanWifi("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestDarwinScanWifiAllRedacted(t *testing.T) {
 		},
 		requestLocation: func() bool { triggered = true; return true },
 	}
-	_, err := m.ScanWifi()
+	_, err := m.ScanWifi("")
 	if err == nil {
 		t.Fatal("expected an error")
 	}

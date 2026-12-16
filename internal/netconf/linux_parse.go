@@ -159,7 +159,9 @@ func parseNMWifiList(out string, hasActiveColumn bool) []WifiNetwork {
 		w.Signal, _ = strconv.Atoi(fields[3])
 		w.Security = fields[4]
 		if hasActiveColumn && len(fields) >= 6 {
-			w.Active = fields[5] == "yes" || fields[5] == "true"
+			// ACTIVE prints yes/no; older nmcli's IN-USE prints */space.
+			active := strings.TrimSpace(fields[5])
+			w.Active = active == "yes" || active == "true" || active == "*"
 		}
 		if w.SSID == "" || w.SSID == "--" {
 			continue // hidden networks carry no SSID

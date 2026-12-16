@@ -21,6 +21,7 @@ type fakeManager struct {
 	lastIP          map[string]netconf.IPConfig
 	lastDNS         map[string]netconf.DNSConfig
 	lastWifi        string
+	lastScanIface   string
 	lastAttempts    int
 	lastDisconnect  string
 	lastAP          string
@@ -49,7 +50,8 @@ func (f *fakeManager) SetDNS(name string, cfg netconf.DNSConfig) error {
 	f.lastDNS[name] = cfg
 	return nil
 }
-func (f *fakeManager) ScanWifi() ([]netconf.WifiNetwork, error) {
+func (f *fakeManager) ScanWifi(iface string) ([]netconf.WifiNetwork, error) {
+	f.lastScanIface = iface
 	if f.scanErr != nil {
 		return nil, f.scanErr
 	}
@@ -89,7 +91,8 @@ func (f *fakeManager) SetProxy(iface string, cfg netconf.ProxyConfig) error {
 	return nil
 }
 func (f *fakeManager) Capabilities() netconf.Capabilities {
-	return netconf.Capabilities{SetIP: true, SetDNS: true, WifiScan: true, WifiJoin: true, Proxy: true, Hosts: true}
+	return netconf.Capabilities{SetIP: true, SetDNS: true, WifiScan: true,
+		WifiInterfaceSelect: true, WifiJoin: true, Proxy: true, Hosts: true}
 }
 
 type errStr string
@@ -183,9 +186,12 @@ func TestDNSEndpoint(t *testing.T) {
 
 func TestWifiEndpoints(t *testing.T) {
 	srv, mgr, _ := newTestServer(t)
-	rec, body := doJSON(t, srv, http.MethodGet, "/api/wifi", "")
+	rec, body := doJSON(t, srv, http.MethodGet, "/api/wifi?interface=Wi-Fi", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("scan code = %d body = %v", rec.Code, body)
+	}
+	if mgr.lastScanIface != "Wi-Fi" {
+		t.Errorf("scan interface = %q, want Wi-Fi", mgr.lastScanIface)
 	}
 	rec, _ = doJSON(t, srv, http.MethodPost, "/api/wifi/connect",
 		`{"interface":"Wi-Fi","ssid":"Home","password":"secret","attempts":4}`)
