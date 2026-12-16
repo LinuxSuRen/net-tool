@@ -125,7 +125,7 @@ func TestScanWifiThroughWPASupplicant(t *testing.T) {
 	}
 	mgr, _ := newWPATestManager(t, control)
 
-	nets, err := mgr.ScanWifi()
+	nets, err := mgr.ScanWifi("")
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestScanWifiToleratesBusyScan(t *testing.T) {
 	}
 	mgr, _ := newWPATestManager(t, control)
 
-	nets, err := mgr.ScanWifi()
+	nets, err := mgr.ScanWifi("")
 	if err != nil {
 		t.Fatalf("a scan started by someone else must not fail the request: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestScanWifiReportsRejectedScan(t *testing.T) {
 	}
 	mgr, _ := newWPATestManager(t, control)
 
-	_, err := mgr.ScanWifi()
+	_, err := mgr.ScanWifi("")
 	if CodeOf(err) != CodeCommandFailed {
 		t.Fatalf("err = %v (code %s)", err, CodeOf(err))
 	}
@@ -206,7 +206,7 @@ func TestScanWifiThroughWPAReportsMissingControlInterface(t *testing.T) {
 	mgr, scanner := newWPATestManager(t, &wpaFakeControl{statusOut: wpaStatusDisconnected})
 	scanner.dirs = []string{t.TempDir()} // no socket for wlan0
 
-	_, err := mgr.ScanWifi()
+	_, err := mgr.ScanWifi("")
 	if CodeOf(err) != CodeUnsupported {
 		t.Fatalf("err = %v (code %s)", err, CodeOf(err))
 	}
@@ -217,7 +217,7 @@ func TestScanWifiThroughWPAReportsMissingControlInterface(t *testing.T) {
 
 func TestScanWifiWithoutAnyBackend(t *testing.T) {
 	mgr := &linuxManager{query: &ipTestRunner{}, mutate: &DryRunner{}}
-	_, err := mgr.ScanWifi()
+	_, err := mgr.ScanWifi("")
 	if CodeOf(err) != CodeUnsupported {
 		t.Fatalf("err = %v (code %s)", err, CodeOf(err))
 	}
