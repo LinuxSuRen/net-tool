@@ -13,11 +13,13 @@ import (
 	"github.com/LinuxSuRen/net-tool/internal/netconf"
 )
 
+var wifiListIface string
+
 var wifiListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "Scan for visible Wi-Fi networks",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		nets, err := netconf.NewManager().ScanWifi()
+		nets, err := netconf.NewManager().ScanWifi(wifiListIface)
 		if err != nil {
 			return exitErr(cmd, err)
 		}
@@ -187,6 +189,7 @@ var wifiCmd = &cobra.Command{
 
 func init() {
 	wifiCmd.AddCommand(wifiListCmd)
+	wifiListCmd.Flags().StringVar(&wifiListIface, "iface", "", "wireless interface to scan (defaults to the platform's Wi-Fi interface)")
 	f := wifiConnectCmd.Flags()
 	f.StringVar(&wifiConnectIface, "iface", "", "interface to use (defaults to the platform's Wi-Fi interface)")
 	f.StringVar(&wifiConnectPassword, "password", "", "pre-shared key (prompted when omitted)")
