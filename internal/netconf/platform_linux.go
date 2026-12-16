@@ -12,24 +12,39 @@ import (
 // linuxManager implements Manager through NetworkManager's nmcli when
 // present; without NetworkManager it degrades to a read-only view built
 // from iproute2 and resolv.conf, and mutating operations report
-// unsupported. The desktop proxy goes through gsettings (GNOME).
+// unsupported. Wi-Fi scanning is still available through a running
+// wpa_supplicant (wpa_cli), which is what netplan/networkd images use.
+// The desktop proxy goes through gsettings (GNOME).
 type linuxManager struct {
 	query  Runner
 	mutate Runner
 	hasNM  bool
+	wpa    *wpaScanner
 }
 
 // NewManager returns the Linux backend, detecting NetworkManager.
 func NewManager() Manager {
-	_, err := exec.LookPath("nmcli")
-	return &linuxManager{query: ExecRunner{}, mutate: ExecRunner{}, hasNM: err == nil}
+	return newLinuxManager(ExecRunner{})
 }
 
 // NewDryManager returns the Linux backend recording mutations instead of
 // running them.
 func NewDryManager() Manager {
+	return newLinuxManager(&DryRunner{})
+}
+
+// newLinuxManager picks the Wi-Fi scanning backend: NetworkManager when it is
+// installed, otherwise wpa_supplicant's control interface (when the machine
+// has a wireless adapter at all).
+func newLinuxManager(mutate Runner) *linuxManager {
+	m := &linuxManager{query: ExecRunner{}, mutate: mutate}
 	_, err := exec.LookPath("nmcli")
-	return &linuxManager{query: ExecRunner{}, mutate: &DryRunner{}, hasNM: err == nil}
+	if err == nil {
+		m.hasNM = true
+	} else if len(wifiInterfaceNames()) > 0 {
+		m.wpa = newWpaScanner()
+	}
+	return m
 }
 
 // DryCommands returns the recorded mutations (used by the CLI dry run).
@@ -44,7 +59,7 @@ func (m *linuxManager) Capabilities() Capabilities {
 	return Capabilities{
 		SetIP:               m.hasNM,
 		SetDNS:              m.hasNM,
-		WifiScan:            m.hasNM,
+		WifiScan:            m.hasNM || (m.wpa != nil && m.wpa.available()),
 		WifiInterfaceSelect: m.hasNM,
 		WifiJoin:            m.hasNM,
 		WifiAP:              m.hasNM,
@@ -155,6 +170,9 @@ func (m *linuxManager) interfacesFallback() ([]Interface, error) {
 	for i := range ifaces {
 		ifaces[i].Gateway = gateways[ifaces[i].Name]
 		ifaces[i].DNS = dns
+		if ifaces[i].Type == "wifi" && m.wpa != nil {
+			ifaces[i].SSID = m.wpa.ssid(ifaces[i].Name)
+		}
 	}
 	return ifaces, nil
 }
@@ -268,7 +286,11 @@ func (m *linuxManager) SetDNS(name string, cfg DNSConfig) error {
 
 func (m *linuxManager) ScanWifi(iface string) ([]WifiNetwork, error) {
 	if !m.hasNM {
-		return nil, newError(CodeUnsupported, "NetworkManager (nmcli) not found; Wi-Fi scanning is unavailable")
+		if m.wpa != nil {
+			return m.scanWifiWPA()
+		}
+		return nil, newError(CodeUnsupported,
+			"neither NetworkManager (nmcli) nor a wpa_supplicant-managed Wi-Fi adapter was found; Wi-Fi scanning is unavailable")
 	}
 	// Keep nmcli's value escaping: a BSSID contains colons, and with escaping
 	// off those colons split the row into extra fields, shifting signal,
