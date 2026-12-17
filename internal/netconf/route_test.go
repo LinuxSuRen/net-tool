@@ -120,7 +120,7 @@ func TestParseWindowsRoutes(t *testing.T) {
 	if routes[0].Destination != "default" || routes[0].Source != "default" || routes[0].Gateway != "192.168.1.1" {
 		t.Errorf("default = %+v", routes[0])
 	}
-	if routes[1].Destination != "192.168.122.0/24" || !routes[1].Persist || routes[1].Source != "static" {
+	if routes[1].Destination != "192.168.122.0/24" || routes[1].Persist || routes[1].Source != "static" {
 		t.Errorf("static = %+v", routes[1])
 	}
 	if routes[2].Gateway != "" || routes[2].Source != "connected" {

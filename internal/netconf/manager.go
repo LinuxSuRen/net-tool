@@ -123,8 +123,9 @@ type Manager interface {
 	// Routes lists the IPv4 routing table (default route included).
 	Routes() ([]Route, error)
 	// AddRoute adds a route so traffic to Route.Destination leaves via
-	// Route.Gateway (optionally pinned to an interface/metric). Persist asks
-	// the backend to keep it across reboots when RoutePersist is supported.
+	// Route.Gateway (optionally pinned to an interface/metric). Persist also
+	// saves it in net-tool's route store; serve replays missing entries when
+	// it starts.
 	AddRoute(route Route) error
 	// DeleteRoute removes a route previously added; the gateway may be empty
 	// on platforms that identify a route by destination alone.

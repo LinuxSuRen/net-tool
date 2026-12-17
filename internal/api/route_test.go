@@ -17,11 +17,11 @@ func TestRoutesEndpoints(t *testing.T) {
 	}
 
 	rec, body = doJSON(t, srv, http.MethodPost, "/api/routes",
-		`{"destination":"192.168.122.0/24","gateway":"192.168.110.11"}`)
+		`{"destination":"192.168.122.0/24","gateway":"192.168.110.11","persist":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("add code = %d body = %v", rec.Code, body)
 	}
-	if mgr.addedRoute.Destination != "192.168.122.0/24" || mgr.addedRoute.Gateway != "192.168.110.11" {
+	if mgr.addedRoute.Destination != "192.168.122.0/24" || mgr.addedRoute.Gateway != "192.168.110.11" || !mgr.addedRoute.Persist {
 		t.Errorf("addedRoute = %+v", mgr.addedRoute)
 	}
 

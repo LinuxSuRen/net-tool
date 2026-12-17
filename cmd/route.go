@@ -50,7 +50,7 @@ var routeAddCmd = &cobra.Command{
 	Long: "Send traffic for a subnet through a given gateway.\n\n" +
 		"Destination is an IPv4 CIDR such as 192.168.122.0/24 (a bare address becomes a /32 host route);\n" +
 		"--via is the gateway that must already be reachable on an interface. --iface and --metric are optional.\n\n" +
-		"The route lives until reboot unless the backend supports persistent routes (Windows, with --persist).\n" +
+		"--persist stores the route in net-tool's route file; serve re-adds it at startup when it is missing.\n" +
 		"Requires administrator privileges; --dry-run prints the exact system commands instead of running them.",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -98,12 +98,32 @@ var routeDeleteCmd = &cobra.Command{
 	},
 }
 
+var routeApplyCmd = &cobra.Command{
+	Use:   "apply",
+	Args:  cobra.NoArgs,
+	Short: "Re-add persisted routes that are missing from the routing table",
+	Long: "Compare net-tool's persisted routes with the live IPv4 table and add\n" +
+		"the missing entries. serve does this automatically at startup; this command\n" +
+		"is useful when running net-tool as a one-shot boot job instead.",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		restored, err := netconf.ApplyPersistedRoutes(netconf.NewManager())
+		if restored > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "restored %d persisted route(s)\n", restored)
+		}
+		if err != nil {
+			return exitErr(cmd, err)
+		}
+		return nil
+	},
+}
+
 var routeCmd = &cobra.Command{
 	Use:   "route",
 	Short: "Inspect and manage IPv4 routes",
 	Long: "Inspect and manage IPv4 routes.\n\n" +
 		"Use route add to send traffic for one subnet through a specific gateway without changing the\n" +
-		"default route. On Linux and macOS the route is runtime only; Windows can keep it with --persist.",
+		"default route. Without --persist the route is runtime only; with --persist net-tool saves it\n" +
+		"and restores missing entries when serve starts.",
 }
 
 func init() {
@@ -111,13 +131,13 @@ func init() {
 	f.StringVar(&routeVia, "via", "", "gateway IPv4 address (required)")
 	f.StringVar(&routeIface, "iface", "", "interface to pin the route to")
 	f.IntVar(&routeMetric, "metric", 0, "route metric (0 keeps the platform default)")
-	f.BoolVar(&routePersist, "persist", false, "keep the route across reboots (Windows)")
+	f.BoolVar(&routePersist, "persist", false, "store the route in net-tool's route file and restore it when serve starts")
 	f.BoolVar(&routeDry, "dry-run", false, "print the system commands instead of running them")
 
 	routeDeleteCmd.Flags().StringVar(&routeVia, "via", "", "gateway IPv4 address (optional)")
-	routeDeleteCmd.Flags().BoolVar(&routePersist, "persist", false, "remove a route from the persistent store (Windows)")
+	routeDeleteCmd.Flags().BoolVar(&routePersist, "persist", false, "accepted for compatibility; deleting a route also removes its persisted entry")
 	routeDeleteCmd.Flags().BoolVar(&routeDry, "dry-run", false, "print the system commands instead of running them")
 
-	routeCmd.AddCommand(routeListCmd, routeAddCmd, routeDeleteCmd)
+	routeCmd.AddCommand(routeListCmd, routeAddCmd, routeDeleteCmd, routeApplyCmd)
 	rootCmd.AddCommand(routeCmd)
 }

@@ -39,7 +39,7 @@ func (m *darwinManager) DryCommands() []string {
 func (m *darwinManager) Capabilities() Capabilities {
 	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true,
 		WifiInterfaceSelect: false, WifiRadio: true, WifiJoin: true, Proxy: true, Hosts: true,
-		Routes: true}
+		Routes: true, RoutePersist: true}
 }
 
 // Routes lists the IPv4 routing table through netstat.
@@ -48,30 +48,44 @@ func (m *darwinManager) Routes() ([]Route, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseDarwinRoutes(out), nil
+	return markPersistedRoutes(parseDarwinRoutes(out)), nil
 }
 
-// AddRoute adds a runtime route with route(8). macOS has no non-interactive
-// API for persistent routes that does not rewrite a whole network service,
-// so Persist is reported as unsupported instead of guessing.
+// AddRoute adds a runtime route with route(8). With Persist it also records
+// the route in net-tool's own store, which serve replays on startup; no
+// network service configuration is rewritten.
 func (m *darwinManager) AddRoute(route Route) error {
 	route, err := NormalizeRoute(route)
 	if err != nil {
 		return err
 	}
-	if route.Persist {
-		return newError(CodeUnsupported,
-			"persistent routes are not supported on macOS; add a runtime route instead")
-	}
 	args := []string{"-n", "add", "-net", route.Destination, route.Gateway}
 	if route.Interface != "" {
 		args = append(args, "-ifscope", route.Interface)
 	}
-	_, err = m.mutate.Run("route", args...)
-	return err
+	if _, err := m.mutate.Run("route", args...); err != nil {
+		return err
+	}
+	if !route.Persist {
+		return nil
+	}
+	if isDryRunner(m.mutate) {
+		return nil
+	}
+	if err := addPersistedRoute(route); err != nil {
+		rollback := []string{"-n", "delete", "-net", route.Destination, route.Gateway}
+		if route.Interface != "" {
+			rollback = append(rollback, "-ifscope", route.Interface)
+		}
+		_, _ = m.mutate.Run("route", rollback...)
+		return err
+	}
+	return nil
 }
 
-// DeleteRoute removes a runtime route with route(8); the gateway is optional.
+// DeleteRoute removes a runtime route with route(8) and the matching net-tool
+// saved entry; the gateway is optional and persist is accepted for API
+// compatibility (deleting always clears the saved entry).
 func (m *darwinManager) DeleteRoute(route Route) error {
 	dest := strings.TrimSpace(route.Destination)
 	if dest == "" {
@@ -84,9 +98,10 @@ func (m *darwinManager) DeleteRoute(route Route) error {
 		}
 		dest = normalized
 	}
-	if route.Persist {
-		return newError(CodeUnsupported,
-			"persistent routes are not supported on macOS")
+	if !isDryRunner(m.mutate) {
+		if err := removePersistedRoute(route); err != nil {
+			return err
+		}
 	}
 	args := []string{"-n", "delete", "-net", dest}
 	if gw := strings.TrimSpace(route.Gateway); gw != "" {

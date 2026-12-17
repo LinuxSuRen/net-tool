@@ -80,12 +80,13 @@ func (m *windowsManager) Routes() ([]Route, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseWindowsRoutes(out), nil
+	return markPersistedRoutes(parseWindowsRoutes(out)), nil
 }
 
-// AddRoute adds a route with New-NetRoute. Persist selects PersistentStore,
-// which keeps the route after a reboot; otherwise it only lives in the
-// ActiveStore.
+// AddRoute adds a route to Windows' ActiveStore. With Persist it also records
+// the route in net-tool's own store, which serve replays on startup; the
+// Windows PersistentStore is intentionally not used so all platforms behave
+// the same way.
 func (m *windowsManager) AddRoute(route Route) error {
 	route, err := NormalizeRoute(route)
 	if err != nil {
@@ -102,17 +103,27 @@ func (m *windowsManager) AddRoute(route Route) error {
 	if route.Metric > 0 {
 		script += " -RouteMetric " + itoa(route.Metric)
 	}
-	store := "ActiveStore"
-	if route.Persist {
-		store = "PersistentStore"
+	script += " -PolicyStore ActiveStore"
+	if _, err = m.mutate.Run("powershell", psArgs(script)...); err != nil {
+		return err
 	}
-	script += " -PolicyStore " + store
-	_, err = m.mutate.Run("powershell", psArgs(script)...)
-	return err
+	if !route.Persist {
+		return nil
+	}
+	if isDryRunner(m.mutate) {
+		return nil
+	}
+	if err := addPersistedRoute(route); err != nil {
+		rollback := "Remove-NetRoute -DestinationPrefix '" + psQuote(dest) + "' -NextHop '" + psQuote(route.Gateway) + "' -PolicyStore ActiveStore -Confirm:$false"
+		_, _ = m.mutate.Run("powershell", psArgs(rollback)...)
+		return err
+	}
+	return nil
 }
 
-// DeleteRoute removes a route from the store that owns it: PersistentStore
-// when the caller asks for a persistent route, ActiveStore otherwise.
+// DeleteRoute removes the ActiveStore route and the matching net-tool saved
+// entry. The persist flag is accepted for API compatibility; deleting a route
+// always removes its saved entry so it cannot reappear at startup.
 func (m *windowsManager) DeleteRoute(route Route) error {
 	dest := strings.TrimSpace(route.Destination)
 	if dest == "" {
@@ -135,11 +146,12 @@ func (m *windowsManager) DeleteRoute(route Route) error {
 		}
 		script += " -NextHop '" + psQuote(ip.String()) + "'"
 	}
-	store := "ActiveStore"
-	if route.Persist {
-		store = "PersistentStore"
+	if !isDryRunner(m.mutate) {
+		if err := removePersistedRoute(route); err != nil {
+			return err
+		}
 	}
-	script += " -PolicyStore " + store
+	script += " -PolicyStore ActiveStore"
 	_, err := m.mutate.Run("powershell", psArgs(script)...)
 	return err
 }

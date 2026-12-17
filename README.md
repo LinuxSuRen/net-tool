@@ -34,7 +34,7 @@ Every OS buries the same handful of settings behind different tools: `networkset
 | DNS servers | `networksetup -setdnsservers` | `netsh interface ipv4 set dnsservers` | `nmcli connection modify` |
 | Wi-Fi scan / join | `airport -s` / `networksetup -setairportnetwork` (machine-wide scan) | `netsh wlan show networks` / WLAN profile (per adapter via `interface=`) | `nmcli device wifi` (per adapter via `ifname`); wpa_supplicant’s control interface when NetworkManager is absent |
 | Wi-Fi hotspot (AP) | — | — | `nmcli connection` (AP mode + shared) |
-| IPv4 routes (list / add / delete) | `netstat` + `route` | PowerShell `Get-NetRoute` / `New-NetRoute` | `ip route` |
+| IPv4 routes (list / add / delete) | `netstat` + `route`; net-tool route store for persistence | PowerShell `Get-NetRoute` / `New-NetRoute`; net-tool route store for persistence | `ip route`; net-tool route store for persistence |
 | Hosts file | `/etc/hosts` | `%SystemRoot%\System32\drivers\etc\hosts` | `/etc/hosts` |
 | Desktop proxy | per network service | WinINET registry (per user) | GNOME `gsettings` |
 
@@ -197,17 +197,23 @@ Routes — reach one subnet through a specific gateway without changing the defa
 ```bash
 net-tool route list                                   # whole IPv4 table, including the default route
 sudo net-tool route add 192.168.122.0/24 --via 192.168.110.11
+sudo net-tool route add 192.168.122.0/24 --via 192.168.110.11 --persist   # survive restarts
 sudo net-tool route add 192.168.122.0/24 --via 192.168.110.11 --iface wlan0 --metric 50
 sudo net-tool route add 192.168.122.0/24 --via 192.168.110.11 --dry-run   # preview the iproute2/PowerShell command
 sudo net-tool route delete 192.168.122.0/24 --via 192.168.110.11
 ```
 
-Destination is an IPv4 CIDR (a bare address becomes a `/32` host route). A
-route added this way is **runtime only** on Linux (`ip route`) and macOS
-(`route`): it disappears on reboot, and the tool deliberately does not guess
-and rewrite a NetworkManager profile to make it permanent. Windows supports
-`--persist`, which writes the route to `PersistentStore`; delete it with the
-same flag. The API mirrors the CLI: `GET/POST /api/routes` and
+Destination is an IPv4 CIDR (a bare address becomes a `/32` host route).
+Without `--persist` the route is runtime only and disappears on reboot.
+With `--persist`, net-tool saves the route in its own store
+(`/etc/net-tool/routes.json`; `%ProgramData%\net-tool\routes.json` on Windows)
+instead of rewriting a NetworkManager profile, netplan YAML or the Windows
+`PersistentStore`. When `net-tool serve` starts it compares the saved routes
+with the live IPv4 table and adds the missing ones; run serve as a boot
+service (systemd on Linux, a Windows service, or a launchd job on macOS) for
+the route to come back after a reboot. Deleting a route also removes its saved
+entry, so it will not be restored on the next start. `net-tool route apply` runs the same
+reconciliation on demand. The API mirrors the CLI: `GET/POST /api/routes` and
 `DELETE /api/routes?destination=...&gateway=...[&persist=true]`.
 
 Every command accepts `-o` (`--output`) for JSON output, e.g. `net-tool list -o json`.
