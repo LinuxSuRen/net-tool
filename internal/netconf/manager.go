@@ -109,6 +109,15 @@ type Manager interface {
 	Proxy(iface string) (ProxyConfig, error)
 	// SetProxy writes the system proxy (iface as above).
 	SetProxy(iface string, cfg ProxyConfig) error
+	// Routes lists the IPv4 routing table (default route included).
+	Routes() ([]Route, error)
+	// AddRoute adds a route so traffic to Route.Destination leaves via
+	// Route.Gateway (optionally pinned to an interface/metric). Persist asks
+	// the backend to keep it across reboots when RoutePersist is supported.
+	AddRoute(route Route) error
+	// DeleteRoute removes a route previously added; the gateway may be empty
+	// on platforms that identify a route by destination alone.
+	DeleteRoute(route Route) error
 	// Capabilities reports what this backend can do.
 	Capabilities() Capabilities
 }

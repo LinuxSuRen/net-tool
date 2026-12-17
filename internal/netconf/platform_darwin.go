@@ -37,7 +37,66 @@ func (m *darwinManager) DryCommands() []string {
 }
 
 func (m *darwinManager) Capabilities() Capabilities {
-	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true, WifiJoin: true, Proxy: true, Hosts: true}
+	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true, WifiJoin: true, Proxy: true, Hosts: true,
+		Routes: true}
+}
+
+// Routes lists the IPv4 routing table through netstat.
+func (m *darwinManager) Routes() ([]Route, error) {
+	out, err := m.query.Run("netstat", "-rn", "-f", "inet")
+	if err != nil {
+		return nil, err
+	}
+	return parseDarwinRoutes(out), nil
+}
+
+// AddRoute adds a runtime route with route(8). macOS has no non-interactive
+// API for persistent routes that does not rewrite a whole network service,
+// so Persist is reported as unsupported instead of guessing.
+func (m *darwinManager) AddRoute(route Route) error {
+	route, err := NormalizeRoute(route)
+	if err != nil {
+		return err
+	}
+	if route.Persist {
+		return newError(CodeUnsupported,
+			"persistent routes are not supported on macOS; add a runtime route instead")
+	}
+	args := []string{"-n", "add", "-net", route.Destination, route.Gateway}
+	if route.Interface != "" {
+		args = append(args, "-ifscope", route.Interface)
+	}
+	_, err = m.mutate.Run("route", args...)
+	return err
+}
+
+// DeleteRoute removes a runtime route with route(8); the gateway is optional.
+func (m *darwinManager) DeleteRoute(route Route) error {
+	dest := strings.TrimSpace(route.Destination)
+	if dest == "" {
+		return newError(CodeInvalidArgument, "destination is required")
+	}
+	if dest != "default" {
+		normalized, err := normalizeDestination(dest)
+		if err != nil {
+			return err
+		}
+		dest = normalized
+	}
+	if route.Persist {
+		return newError(CodeUnsupported,
+			"persistent routes are not supported on macOS")
+	}
+	args := []string{"-n", "delete", "-net", dest}
+	if gw := strings.TrimSpace(route.Gateway); gw != "" {
+		ip := net.ParseIP(gw)
+		if ip == nil || ip.To4() == nil {
+			return newError(CodeInvalidArgument, "gateway %q is not an IPv4 address", gw)
+		}
+		args = append(args, ip.String())
+	}
+	_, err := m.mutate.Run("route", args...)
+	return err
 }
 
 func (m *darwinManager) services() ([]string, error) {

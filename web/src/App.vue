@@ -7,13 +7,14 @@ import InterfacesView from './views/InterfacesView.vue'
 import WifiView from './views/WifiView.vue'
 import HostsView from './views/HostsView.vue'
 import ProxyView from './views/ProxyView.vue'
+import RoutesView from './views/RoutesView.vue'
 
 const version = ref(null)
 const ready = ref(false)
 
 // Keep the selected tab across reloads; ignore stale/unknown names so an
 // older bookmark can never leave the UI with no visible pane.
-const TAB_NAMES = ['interfaces', 'wifi', 'hosts', 'proxy']
+const TAB_NAMES = ['interfaces', 'routes', 'wifi', 'hosts', 'proxy']
 const savedTab = readPreference('activeTab', 'interfaces')
 const activeTab = ref(TAB_NAMES.includes(savedTab) ? savedTab : 'interfaces')
 watch(activeTab, name => writePreference('activeTab', name))
@@ -61,6 +62,9 @@ onMounted(async () => {
       <el-tabs v-if="ready" v-model="activeTab" class="app-tabs">
         <el-tab-pane label="网卡" name="interfaces">
           <InterfacesView :capabilities="capabilities" />
+        </el-tab-pane>
+        <el-tab-pane label="路由" name="routes" lazy>
+          <RoutesView :capabilities="capabilities" />
         </el-tab-pane>
         <el-tab-pane label="Wi-Fi" name="wifi" lazy>
           <WifiView :capabilities="capabilities" />

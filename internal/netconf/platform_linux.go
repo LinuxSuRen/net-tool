@@ -49,7 +49,63 @@ func (m *linuxManager) Capabilities() Capabilities {
 		WifiAP:   m.hasNM,
 		Proxy:    hasGsettings(),
 		Hosts:    true,
+		Routes:   true,
 	}
+}
+
+// Routes lists the IPv4 routing table through iproute2's JSON output.
+func (m *linuxManager) Routes() ([]Route, error) {
+	out, err := m.query.Run("ip", "-j", "-4", "route", "show")
+	if err != nil {
+		return nil, err
+	}
+	return parseIPRoutes(out), nil
+}
+
+// AddRoute adds a runtime route with `ip route add`. Persistent routes are
+// left to the OS/NetworkManager profile: writing them from here would mean
+// guessing the connection name and silently rewriting a saved profile.
+func (m *linuxManager) AddRoute(route Route) error {
+	route, err := NormalizeRoute(route)
+	if err != nil {
+		return err
+	}
+	if route.Persist {
+		return newError(CodeUnsupported,
+			"persistent routes are not supported on Linux; add a runtime route or edit the NetworkManager connection")
+	}
+	args := []string{"route", "add", route.Destination, "via", route.Gateway}
+	if route.Interface != "" {
+		args = append(args, "dev", route.Interface)
+	}
+	if route.Metric > 0 {
+		args = append(args, "metric", itoa(route.Metric))
+	}
+	_, err = m.mutate.Run("ip", args...)
+	return err
+}
+
+// DeleteRoute removes a runtime route; the gateway is optional and only
+// narrows down a duplicate destination.
+func (m *linuxManager) DeleteRoute(route Route) error {
+	dest, err := normalizeDestination(strings.TrimSpace(route.Destination))
+	if err != nil {
+		return err
+	}
+	if route.Persist {
+		return newError(CodeUnsupported,
+			"persistent routes are not supported on Linux; edit the NetworkManager connection instead")
+	}
+	args := []string{"route", "del", dest}
+	if gw := strings.TrimSpace(route.Gateway); gw != "" {
+		ip := net.ParseIP(gw)
+		if ip == nil || ip.To4() == nil {
+			return newError(CodeInvalidArgument, "gateway %q is not an IPv4 address", gw)
+		}
+		args = append(args, "via", ip.String())
+	}
+	_, err = m.mutate.Run("ip", args...)
+	return err
 }
 
 func hasGsettings() bool {
