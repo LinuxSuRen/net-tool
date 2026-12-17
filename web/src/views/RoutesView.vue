@@ -210,7 +210,7 @@ onMounted(load)
         </el-form-item>
         <el-form-item v-if="persistSupported" label="持久化">
           <el-switch v-model="form.persist" />
-          <span class="routes-hint">重启后仍保留（仅部分系统支持）</span>
+          <span class="routes-hint">写入 net-tool 路由文件，重启后由服务启动时自动恢复</span>
         </el-form-item>
       </el-form>
       <template #footer>
