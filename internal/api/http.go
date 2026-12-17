@@ -23,6 +23,10 @@ func statusByCode(code string) int {
 		return http.StatusForbidden
 	case netconf.CodeUnsupported:
 		return http.StatusNotImplemented
+	case netconf.CodeRadioDisabled:
+		// The request is valid but the machine is in a state that cannot
+		// satisfy it until the radio is switched back on.
+		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError
 	}

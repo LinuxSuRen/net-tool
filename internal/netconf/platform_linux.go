@@ -12,24 +12,39 @@ import (
 // linuxManager implements Manager through NetworkManager's nmcli when
 // present; without NetworkManager it degrades to a read-only view built
 // from iproute2 and resolv.conf, and mutating operations report
-// unsupported. The desktop proxy goes through gsettings (GNOME).
+// unsupported. Wi-Fi scanning is still available through a running
+// wpa_supplicant (wpa_cli), which is what netplan/networkd images use.
+// The desktop proxy goes through gsettings (GNOME).
 type linuxManager struct {
 	query  Runner
 	mutate Runner
 	hasNM  bool
+	wpa    *wpaScanner
 }
 
 // NewManager returns the Linux backend, detecting NetworkManager.
 func NewManager() Manager {
-	_, err := exec.LookPath("nmcli")
-	return &linuxManager{query: ExecRunner{}, mutate: ExecRunner{}, hasNM: err == nil}
+	return newLinuxManager(ExecRunner{})
 }
 
 // NewDryManager returns the Linux backend recording mutations instead of
 // running them.
 func NewDryManager() Manager {
+	return newLinuxManager(&DryRunner{})
+}
+
+// newLinuxManager picks the Wi-Fi scanning backend: NetworkManager when it is
+// installed, otherwise wpa_supplicant's control interface (when the machine
+// has a wireless adapter at all).
+func newLinuxManager(mutate Runner) *linuxManager {
+	m := &linuxManager{query: ExecRunner{}, mutate: mutate}
 	_, err := exec.LookPath("nmcli")
-	return &linuxManager{query: ExecRunner{}, mutate: &DryRunner{}, hasNM: err == nil}
+	if err == nil {
+		m.hasNM = true
+	} else if len(wifiInterfaceNames()) > 0 {
+		m.wpa = newWpaScanner()
+	}
+	return m
 }
 
 // DryCommands returns the recorded mutations (used by the CLI dry run).
@@ -42,14 +57,16 @@ func (m *linuxManager) DryCommands() []string {
 
 func (m *linuxManager) Capabilities() Capabilities {
 	return Capabilities{
-		SetIP:    m.hasNM,
-		SetDNS:   m.hasNM,
-		WifiScan: m.hasNM,
-		WifiJoin: m.hasNM,
-		WifiAP:   m.hasNM,
-		Proxy:    hasGsettings(),
-		Hosts:    true,
-		Routes:   true,
+		SetIP:               m.hasNM,
+		SetDNS:              m.hasNM,
+		WifiScan:            m.hasNM || (m.wpa != nil && m.wpa.available()),
+		WifiInterfaceSelect: m.hasNM,
+		WifiRadio:           m.hasNM,
+		WifiJoin:            m.hasNM,
+		WifiAP:              m.hasNM,
+		Proxy:               hasGsettings(),
+		Hosts:               true,
+		Routes:              true,
 	}
 }
 
@@ -129,12 +146,19 @@ func (m *linuxManager) interfacesNM() ([]Interface, error) {
 	}
 	devices := parseNMDeviceShow(out)
 
-	dhcpByDevice := map[string]bool{}
-	if out, err := m.query.Run("nmcli", "-t", "-f", "NAME,DEVICE,ipv4.method", "connection", "show"); err == nil {
-		dhcpByDevice = parseNMConnectionMethods(out)
-	}
+	dhcpByDevice := m.activeConnectionMethods()
 
-	activeSSID := m.activeWifiSSID()
+	// Each wireless device can be associated with a different network, so
+	// resolve the SSID per device instead of sharing one machine-wide value.
+	ssidByDevice := map[string]string{}
+	for _, dev := range devices {
+		if linuxClassify(dev.Type) != "wifi" || dev.Connection == "" {
+			continue
+		}
+		if ssid := m.connectionSSID(dev.Connection); ssid != "" {
+			ssidByDevice[dev.Device] = ssid
+		}
+	}
 
 	result := make([]Interface, 0, len(devices))
 	for _, dev := range devices {
@@ -159,23 +183,53 @@ func (m *linuxManager) interfacesNM() ([]Interface, error) {
 			}
 			iface.IPs = append(iface.IPs, info)
 		}
-		if iface.Type == "wifi" && activeSSID != "" {
-			iface.SSID = activeSSID
+		if iface.Type == "wifi" {
+			iface.SSID = ssidByDevice[dev.Device]
 		}
 		result = append(result, iface)
 	}
 	return result, nil
 }
 
-// activeWifiSSID returns the SSID of the active wifi connection.
-func (m *linuxManager) activeWifiSSID() string {
-	out, err := m.query.Run("nmcli", "-t", "-e", "no", "-f", "ACTIVE,SSID", "device", "wifi")
+// activeConnectionMethods maps device -> "is the connection DHCP?" by asking
+// every active profile for its ipv4.method. `nmcli connection show` rejects
+// the ipv4.method field in a combined query (it only accepts connection
+// properties for one named connection), and the failure used to be swallowed,
+// which made every interface look static. Each active profile therefore gets
+// its own cheap lookup.
+func (m *linuxManager) activeConnectionMethods() map[string]bool {
+	dhcp := map[string]bool{}
+	out, err := m.query.Run("nmcli", "-t", "-e", "no",
+		"-f", "NAME,DEVICE", "connection", "show", "--active")
+	if err != nil {
+		return dhcp
+	}
+	for _, raw := range strings.Split(out, "\n") {
+		fields := splitTerse(strings.TrimRight(raw, "\r"))
+		if len(fields) < 2 || fields[1] == "" {
+			continue
+		}
+		name, device := fields[0], fields[1]
+		method, err := m.query.Run("nmcli", "-t", "-f", "ipv4.method",
+			"connection", "show", name)
+		if err != nil {
+			continue
+		}
+		dhcp[device] = parseNMMethod(method) == "auto"
+	}
+	return dhcp
+}
+
+// connectionSSID returns the SSID of one NetworkManager connection profile.
+// nmcli escapes separators inside values, so SSIDs containing ':' survive.
+func (m *linuxManager) connectionSSID(connection string) string {
+	out, err := m.query.Run("nmcli", "-t", "-f", "802-11-wireless.ssid", "connection", "show", connection)
 	if err != nil {
 		return ""
 	}
 	for _, raw := range strings.Split(out, "\n") {
-		fields := splitTerse(strings.TrimSpace(raw))
-		if len(fields) >= 2 && fields[0] == "yes" && fields[1] != "" {
+		fields := splitTerse(strings.TrimRight(raw, "\r"))
+		if len(fields) >= 2 && fields[0] == "802-11-wireless.ssid" {
 			return fields[1]
 		}
 	}
@@ -199,6 +253,9 @@ func (m *linuxManager) interfacesFallback() ([]Interface, error) {
 	for i := range ifaces {
 		ifaces[i].Gateway = gateways[ifaces[i].Name]
 		ifaces[i].DNS = dns
+		if ifaces[i].Type == "wifi" && m.wpa != nil {
+			ifaces[i].SSID = m.wpa.ssid(ifaces[i].Name)
+		}
 	}
 	return ifaces, nil
 }
@@ -310,22 +367,78 @@ func (m *linuxManager) SetDNS(name string, cfg DNSConfig) error {
 	return errNil(m.mutate.Run("nmcli", "connection", "up", connection))
 }
 
-func (m *linuxManager) ScanWifi() ([]WifiNetwork, error) {
+func (m *linuxManager) ScanWifi(iface string) ([]WifiNetwork, error) {
 	if !m.hasNM {
-		return nil, newError(CodeUnsupported, "NetworkManager (nmcli) not found; Wi-Fi scanning is unavailable")
+		if m.wpa != nil {
+			return m.scanWifiWPA()
+		}
+		return nil, newError(CodeUnsupported,
+			"neither NetworkManager (nmcli) nor a wpa_supplicant-managed Wi-Fi adapter was found; Wi-Fi scanning is unavailable")
 	}
-	// ACTIVE replaced INUSE in newer nmcli; try the modern field first.
-	out, err := m.query.Run("nmcli", "-t", "-e", "no",
-		"-f", "SSID,BSSID,CHAN,SIGNAL,SECURITY,ACTIVE", "device", "wifi", "list")
+	if err := m.requireWifiRadio(); err != nil {
+		return nil, err
+	}
+	// Keep nmcli's value escaping: a BSSID contains colons, and with escaping
+	// off those colons split the row into extra fields, shifting signal,
+	// security and channel onto BSSID fragments.
+	args := func(activeField string) []string {
+		list := []string{"-t", "-f", "SSID,BSSID,CHAN,SIGNAL,SECURITY," + activeField,
+			"device", "wifi", "list"}
+		if iface != "" {
+			list = append(list, "ifname", iface)
+		}
+		return list
+	}
+	// ACTIVE replaced IN-USE in newer nmcli; try the modern field first.
+	out, err := m.query.Run("nmcli", args("ACTIVE")...)
 	if err != nil {
-		out, err = m.query.Run("nmcli", "-t", "-e", "no",
-			"-f", "SSID,BSSID,CHAN,SIGNAL,SECURITY,INUSE", "device", "wifi", "list")
+		out, err = m.query.Run("nmcli", args("IN-USE")...)
 		if err != nil {
 			return nil, err
 		}
-		return parseNMWifiList(out, true), nil
 	}
 	return parseNMWifiList(out, true), nil
+}
+
+// WifiRadio reports whether the Wi-Fi radio is switched on. NetworkManager
+// keeps this switch per machine and remembers it across reboots, so a radio
+// left off in an earlier session makes every Wi-Fi operation look broken.
+func (m *linuxManager) WifiRadio() (WifiRadioState, error) {
+	if !m.hasNM {
+		return WifiRadioState{}, newError(CodeUnsupported, "NetworkManager (nmcli) not found; the Wi-Fi radio cannot be read")
+	}
+	out, err := m.query.Run("nmcli", "-t", "-f", "WIFI", "radio")
+	if err != nil {
+		return WifiRadioState{}, err
+	}
+	return WifiRadioState{Enabled: parseNMRadio(out)}, nil
+}
+
+// SetWifiRadio switches the Wi-Fi radio on or off.
+func (m *linuxManager) SetWifiRadio(enabled bool) error {
+	if !m.hasNM {
+		return newError(CodeUnsupported, "NetworkManager (nmcli) not found; the Wi-Fi radio cannot be changed")
+	}
+	state := "off"
+	if enabled {
+		state = "on"
+	}
+	return errNil(m.mutate.Run("nmcli", "radio", "wifi", state))
+}
+
+// requireWifiRadio turns "the radio is off" into an actionable error instead
+// of letting every later nmcli call report a missing network. Unknown state
+// (an old nmcli, a query failure) is not fatal: nmcli still gets its say.
+func (m *linuxManager) requireWifiRadio() error {
+	state, err := m.WifiRadio()
+	if err != nil {
+		return nil
+	}
+	if !state.Enabled {
+		return newError(CodeRadioDisabled,
+			"Wi-Fi radio is switched off, so no network can be found; turn it on with: net-tool wifi radio on")
+	}
+	return nil
 }
 
 func (m *linuxManager) ConnectWifi(iface, ssid string, opts WifiConnectOptions) error {
@@ -334,6 +447,9 @@ func (m *linuxManager) ConnectWifi(iface, ssid string, opts WifiConnectOptions) 
 	}
 	if !validSSID(ssid) {
 		return newError(CodeInvalidArgument, "invalid SSID %q", ssid)
+	}
+	if err := m.requireWifiRadio(); err != nil {
+		return err
 	}
 	args := []string{"device", "wifi", "connect", ssid}
 	if opts.Password != "" {

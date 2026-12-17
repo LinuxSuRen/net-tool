@@ -254,3 +254,17 @@ func TestParseWdutilInfo(t *testing.T) {
 		t.Errorf("no SSID should return nil: %+v", none)
 	}
 }
+
+func TestParseDarwinAirportPower(t *testing.T) {
+	for _, tc := range []struct {
+		out  string
+		want bool
+	}{
+		{"Wi-Fi Power (en0): On\n", true},
+		{"Wi-Fi Power (en0): Off\n", false},
+	} {
+		if got := parseDarwinAirportPower(tc.out); got != tc.want {
+			t.Errorf("%q -> %v", tc.out, got)
+		}
+	}
+}

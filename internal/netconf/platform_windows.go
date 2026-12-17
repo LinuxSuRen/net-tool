@@ -62,7 +62,8 @@ func (m *windowsManager) DryCommands() []string {
 }
 
 func (m *windowsManager) Capabilities() Capabilities {
-	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true, WifiJoin: true, Proxy: true, Hosts: true,
+	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true,
+		WifiInterfaceSelect: true, WifiJoin: true, Proxy: true, Hosts: true,
 		Routes: true, RoutePersist: true}
 }
 
@@ -207,6 +208,19 @@ func (m *windowsManager) currentSSID() string {
 	return parseWlanCurrentSSID(out)
 }
 
+// currentSSIDOn is currentSSID scoped to one adapter, which matters when the
+// machine has more than one wireless interface.
+func (m *windowsManager) currentSSIDOn(iface string) string {
+	if iface == "" {
+		return m.currentSSID()
+	}
+	out, err := m.query.Run("netsh", "wlan", "show", "interfaces", "name="+iface)
+	if err != nil {
+		return ""
+	}
+	return parseWlanCurrentSSID(out)
+}
+
 func (m *windowsManager) requireInterface(name string) error {
 	ifaces, err := m.Interfaces()
 	if err != nil {
@@ -287,8 +301,19 @@ func scanLooksStale(nets []WifiNetwork, current string) bool {
 	return len(nets) == 0 || (len(nets) == 1 && nets[0].SSID == current)
 }
 
-func (m *windowsManager) ScanWifi() ([]WifiNetwork, error) {
-	current := m.currentSSID()
+// WifiRadio reports the Wi-Fi radio state. Windows exposes the switch only
+// through the WLAN API / airplane-mode UI, which net-tool does not drive.
+func (m *windowsManager) WifiRadio() (WifiRadioState, error) {
+	return WifiRadioState{}, newError(CodeUnsupported, "reading the Wi-Fi radio switch is not supported on Windows; use the Airplane mode / Wi-Fi toggle in Settings")
+}
+
+// SetWifiRadio is not supported on Windows for the same reason.
+func (m *windowsManager) SetWifiRadio(enabled bool) error {
+	return newError(CodeUnsupported, "changing the Wi-Fi radio switch is not supported on Windows; use the Airplane mode / Wi-Fi toggle in Settings")
+}
+
+func (m *windowsManager) ScanWifi(iface string) ([]WifiNetwork, error) {
+	current := m.currentSSIDOn(iface)
 	tries := m.scanTries
 	if tries <= 0 {
 		tries = 1
@@ -303,7 +328,12 @@ func (m *windowsManager) ScanWifi() ([]WifiNetwork, error) {
 		if m.scanDelay > 0 {
 			time.Sleep(m.scanDelay)
 		}
-		out, err := m.query.Run("netsh", "wlan", "show", "networks", "mode=bssid")
+		args := []string{"wlan", "show", "networks"}
+		if iface != "" {
+			args = append(args, "interface="+iface)
+		}
+		args = append(args, "mode=bssid")
+		out, err := m.query.Run("netsh", args...)
 		if err != nil {
 			return nil, err
 		}
@@ -320,7 +350,7 @@ func (m *windowsManager) ScanWifi() ([]WifiNetwork, error) {
 // association check below still reports an honest failure if the guess is
 // wrong.
 func (m *windowsManager) wifiSecurity(ssid string) string {
-	nets, err := m.ScanWifi()
+	nets, err := m.ScanWifi("")
 	if err != nil {
 		return ""
 	}

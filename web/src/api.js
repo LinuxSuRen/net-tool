@@ -9,6 +9,7 @@ const ERROR_MESSAGES = {
   unsupported: '当前系统不支持此操作',
   permission_denied: '没有执行此操作的权限，请检查权限后重试',
   command_failed: '操作未能完成，请稍后重试',
+  wifi_radio_disabled: 'Wi-Fi 开关处于关闭状态，请先打开 Wi-Fi 开关',
   timeout: '请求超时，请检查网络后重试',
   network: '无法连接后端服务，请确认服务已启动'
 }
@@ -98,8 +99,19 @@ export function setDNS(name, config) {
   return request(`/api/interfaces/${encodeURIComponent(name)}/dns`, { method: 'POST', body: config })
 }
 
-export function scanWifi() {
-  return request('/api/wifi')
+export function scanWifi(iface) {
+  const query = iface ? `?interface=${encodeURIComponent(iface)}` : ''
+  return request('/api/wifi' + query)
+}
+
+// The radio switch is what makes a Wi-Fi adapter look dead: scanning and
+// joining both fail while it is off.
+export function getWifiRadio() {
+  return request('/api/wifi/radio')
+}
+
+export function setWifiRadio(enabled) {
+  return request('/api/wifi/radio', { method: 'POST', body: { enabled: !!enabled } })
 }
 
 // A Wi-Fi join can include several association attempts, so give it more

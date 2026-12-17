@@ -1,9 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { scanWifi, connectWifi, disconnectWifi, getInterfaces } from '../api'
-import { usePersistentFilter, usePersistentSort } from '../preferences'
+import { scanWifi, connectWifi, disconnectWifi, getInterfaces, getWifiRadio, setWifiRadio } from '../api'
+import { usePersistentFilter, usePersistentSort, readPreference, writePreference } from '../preferences'
 import { sortRows } from '../sorting'
 import WifiPasswordDialog from '../components/WifiPasswordDialog.vue'
 
@@ -15,6 +15,9 @@ const networks = ref([])
 const loading = ref(false)
 const interfaces = ref([])
 const scanDenied = ref(false)
+const radioOn = ref(true)
+const radioBusy = ref(false)
+const radioSupported = computed(() => !props.capabilities || props.capabilities.wifi_radio !== false)
 
 const dialogVisible = ref(false)
 const target = ref(null)
@@ -71,23 +74,48 @@ function storePassword(ssid, pwd) {
 
 const scanSupported = computed(() => !props.capabilities || props.capabilities.wifi_scan !== false)
 
-// 已关联的无线网卡：只认真正带有 SSID 的接口
-const activeWifiInterface = computed(() =>
-  interfaces.value.find(item => item.type === 'wifi' && item.ssid) || null
+// 多网卡时由用户选择要扫描/连接的无线网卡，选择保存在浏览器。
+const SELECTED_IFACE_KEY = 'wifi.interface'
+const selectedInterface = ref(readPreference(SELECTED_IFACE_KEY, ''))
+const wifiInterfaces = computed(() => interfaces.value.filter(item => item.type === 'wifi'))
+const interfaceSelectSupported = computed(() =>
+  !props.capabilities || props.capabilities.wifi_interface_select !== false
 )
-
-// 传给后端的网卡名：已关联时复用该网卡，未关联时留空让系统自动选择。
-// 不能随便取第一块 wifi 接口——虚拟/禁用网卡也可能出现在列表里。
-const wifiInterfaceName = computed(() => activeWifiInterface.value?.name || '')
-
-// 仅用于界面展示：未关联时显示一块物理无线网卡
+const showInterfaceSelect = computed(() =>
+  interfaceSelectSupported.value && wifiInterfaces.value.length > 1
+)
+const selectedIface = computed(() =>
+  wifiInterfaces.value.find(item => item.name === selectedInterface.value) || null
+)
+// 传给后端的网卡名：选中网卡不存在或尚未加载时留空，让后端使用默认网卡。
+const selectedInterfaceName = computed(() => selectedIface.value?.name || '')
 const displayWifiInterface = computed(() =>
-  wifiInterfaceName.value ||
-  interfaces.value.find(item => item.type === 'wifi' && item.hardware_addr)?.name ||
-  ''
+  selectedInterfaceName.value || wifiInterfaces.value[0]?.name || ''
 )
+const currentSSID = computed(() => selectedIface.value?.ssid || '')
 
-const currentSSID = computed(() => activeWifiInterface.value?.ssid || '')
+watch(selectedInterface, name => writePreference(SELECTED_IFACE_KEY, name || ''))
+
+// 保持选中项有效：网卡被拔掉或首次加载时回退到一块已关联的网卡。
+function ensureSelectedInterface() {
+  const list = wifiInterfaces.value
+  if (!list.length) {
+    selectedInterface.value = ''
+    return
+  }
+  if (list.some(item => item.name === selectedInterface.value)) return
+  selectedInterface.value = (list.find(item => item.ssid) || list[0]).name
+}
+
+function interfaceLabel(iface) {
+  return iface.ssid ? `${iface.name} · ${iface.ssid}` : `${iface.name} · 未连接`
+}
+
+async function handleInterfaceChange() {
+  // 切换网卡后旧列表已不再属于当前网卡，立刻清空避免误点连接。
+  networks.value = []
+  await scan()
+}
 
 function isCurrent(row) {
   return !!row.current || (!!currentSSID.value && row.ssid === currentSSID.value)
@@ -128,22 +156,61 @@ const sortedNetworks = computed(() => sortRows(filteredNetworks.value, sort, (ro
   }
 }))
 
+// 快速切换网卡时丢弃较早请求的结果，避免旧扫描覆盖新网卡。
+let scanSeq = 0
+
 async function scan() {
   if (!scanSupported.value) return
+  const seq = ++scanSeq
   loading.value = true
   try {
-    const data = await scanWifi()
+    const data = await scanWifi(selectedInterfaceName.value || undefined)
+    if (seq !== scanSeq) return
     networks.value = Array.isArray(data) ? data : []
     scanDenied.value = false
   } catch (e) {
+    if (seq !== scanSeq) return
     if (e.code === 'permission_denied') {
       scanDenied.value = true
+    } else if (e.code === 'wifi_radio_disabled') {
+      // 无线开关是关的：这是一种状态而非错误，界面直接给出开关
+      radioOn.value = false
+      networks.value = []
+      scanDenied.value = false
     } else {
       scanDenied.value = false
       ElMessage.error(e.message)
     }
   } finally {
-    loading.value = false
+    if (seq === scanSeq) loading.value = false
+  }
+}
+
+async function loadRadio() {
+  if (!radioSupported.value) return
+  try {
+    const data = await getWifiRadio()
+    radioOn.value = !!data?.enabled
+  } catch (e) {
+    // 后端不支持 radio 查询时保持默认展示，不阻塞扫描
+  }
+}
+
+async function handleRadioChange(value) {
+  radioBusy.value = true
+  try {
+    await setWifiRadio(value)
+    ElMessage.success(value ? 'Wi-Fi 已开启' : 'Wi-Fi 已关闭')
+    if (value) {
+      await scan()
+    } else {
+      networks.value = []
+    }
+  } catch (e) {
+    ElMessage.error(e.message)
+    await loadRadio() // 开关回滚到真实状态
+  } finally {
+    radioBusy.value = false
   }
 }
 
@@ -151,6 +218,7 @@ async function loadInterfaces() {
   try {
     const data = await getInterfaces()
     interfaces.value = Array.isArray(data) ? data : []
+    ensureSelectedInterface()
   } catch (e) {
     // 网卡列表仅用于确定连接用的网卡名，失败时以空字符串提交
   }
@@ -175,7 +243,7 @@ async function handleConnect() {
   connecting.value = true
   try {
     await connectWifi({
-      interface: wifiInterfaceName.value,
+      interface: selectedInterfaceName.value,
       ssid: target.value.ssid,
       password: password.value,
       attempts: attempts.value
@@ -203,7 +271,7 @@ async function handleDisconnect(row) {
   }
   disconnectingSSID.value = row.ssid
   try {
-    await disconnectWifi(wifiInterfaceName.value)
+    await disconnectWifi(selectedInterfaceName.value)
     ElMessage.success('已断开 Wi-Fi')
     await refreshAfterChange()
   } catch (e) {
@@ -213,9 +281,11 @@ async function handleDisconnect(row) {
   }
 }
 
-onMounted(() => {
-  loadInterfaces()
-  scan()
+onMounted(async () => {
+  // 先确定无线网卡，再按选中的网卡扫描，避免首屏扫到错误网卡。
+  loadRadio()
+  await loadInterfaces()
+  await scan()
 })
 </script>
 
@@ -224,14 +294,43 @@ onMounted(() => {
     <div class="block__header">
       <div>
         <h2 class="block__title">Wi-Fi 网络</h2>
-        <p class="block__desc">扫描附近的无线网络并选择一个连接</p>
+        <p class="block__desc">选择无线网卡，扫描附近的无线网络并连接</p>
       </div>
       <div class="block__actions">
-        <span v-if="displayWifiInterface" class="mono wifi-iface">网卡 {{ displayWifiInterface }}</span>
+        <el-switch
+          v-if="radioSupported"
+          v-model="radioOn"
+          class="wifi-radio"
+          :loading="radioBusy"
+          active-text="Wi-Fi 开关"
+          @change="handleRadioChange"
+        />
+        <el-select
+          v-if="showInterfaceSelect"
+          v-model="selectedInterface"
+          class="wifi-iface-select"
+          @change="handleInterfaceChange"
+        >
+          <el-option
+            v-for="iface in wifiInterfaces"
+            :key="iface.name"
+            :label="interfaceLabel(iface)"
+            :value="iface.name"
+          />
+        </el-select>
+        <span v-else-if="displayWifiInterface" class="mono wifi-iface">网卡 {{ displayWifiInterface }}</span>
         <el-button @click="openPasswordDialog(null)">找回密码</el-button>
         <el-button :icon="Refresh" :loading="loading" :disabled="!scanSupported" @click="scan">刷新</el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="radioSupported && !radioOn"
+      type="warning"
+      :closable="false"
+      title="Wi-Fi 开关处于关闭状态"
+      description="无线网卡被系统关闭时，扫描不到任何网络，连接也只会报「找不到网络」。请打开上方的 Wi-Fi 开关。"
+    />
 
     <el-alert
       v-if="!scanSupported"
@@ -361,7 +460,7 @@ onMounted(() => {
     <WifiPasswordDialog
       v-model="passwordDialogVisible"
       :ssid="passwordDialogSSID"
-      :iface="wifiInterfaceName"
+      :iface="selectedInterfaceName"
       :networks="networks"
       @done="refreshAfterChange"
     />
@@ -372,6 +471,10 @@ onMounted(() => {
 .wifi-iface {
   font-size: 13px;
   color: var(--color-text-dim);
+}
+
+.wifi-iface-select {
+  width: 280px;
 }
 
 .wifi-options {

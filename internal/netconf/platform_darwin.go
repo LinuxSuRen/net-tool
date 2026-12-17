@@ -37,7 +37,8 @@ func (m *darwinManager) DryCommands() []string {
 }
 
 func (m *darwinManager) Capabilities() Capabilities {
-	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true, WifiJoin: true, Proxy: true, Hosts: true,
+	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true,
+		WifiInterfaceSelect: false, WifiRadio: true, WifiJoin: true, Proxy: true, Hosts: true,
 		Routes: true}
 }
 
@@ -246,7 +247,8 @@ func airportPath() string {
 	return ""
 }
 
-func (m *darwinManager) ScanWifi() ([]WifiNetwork, error) {
+func (m *darwinManager) ScanWifi(iface string) ([]WifiNetwork, error) {
+	_ = iface // airport/system_profiler scan the machine-wide Wi-Fi
 	// The airport CLI is deprecated and on macOS 15+ returns no rows even
 	// for root; try it first for older systems, then fall back to
 	// system_profiler which still lists Wi-Fi networks.
@@ -387,6 +389,50 @@ func (m *darwinManager) defaultWifiService() (string, error) {
 		}
 	}
 	return "", newError(CodeNotFound, "no Wi-Fi service found")
+}
+
+// WifiRadio reports whether the AirPort interface is powered on. A powered
+// down interface makes scans return nothing at all, which otherwise looks
+// exactly like "there are no networks in range".
+func (m *darwinManager) WifiRadio() (WifiRadioState, error) {
+	iface, err := m.defaultWifiDevice()
+	if err != nil {
+		return WifiRadioState{}, err
+	}
+	out, err := m.query.Run("networksetup", "-getairportpower", iface)
+	if err != nil {
+		return WifiRadioState{}, err
+	}
+	return WifiRadioState{Enabled: parseDarwinAirportPower(out)}, nil
+}
+
+// SetWifiRadio powers the AirPort interface on or off.
+func (m *darwinManager) SetWifiRadio(enabled bool) error {
+	iface, err := m.defaultWifiDevice()
+	if err != nil {
+		return err
+	}
+	state := "off"
+	if enabled {
+		state = "on"
+	}
+	return errNil(m.mutate.Run("networksetup", "-setairportpower", iface, state))
+}
+
+// defaultWifiDevice returns the BSD device behind the Wi-Fi service.
+// networksetup's airport power commands take a device (en0), not a service
+// name ("Wi-Fi"); passing the service makes them fail.
+func (m *darwinManager) defaultWifiDevice() (string, error) {
+	order, err := m.serviceOrder()
+	if err != nil {
+		return "", err
+	}
+	for _, info := range order {
+		if info.Device != "" && darwinClassify(info.Port, info.Device) == "wifi" {
+			return info.Device, nil
+		}
+	}
+	return "", newError(CodeNotFound, "no Wi-Fi device found")
 }
 
 func (m *darwinManager) Proxy(iface string) (ProxyConfig, error) {
