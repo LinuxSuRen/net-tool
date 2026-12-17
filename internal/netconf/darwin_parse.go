@@ -286,6 +286,63 @@ func parseDarwinBypass(out string) []string {
 	return domains
 }
 
+// parseDarwinRoutes converts `netstat -rn -f inet` output into Route values.
+// macOS prints network destinations in shorthand (for example 192.168.1 for
+// a /24), so the destination is kept verbatim instead of being expanded with
+// a guessed prefix; only "default" and link-level gateways are normalized.
+func parseDarwinRoutes(out string) []Route {
+	var routes []Route
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		dest, gateway, iface := fields[0], fields[1], fields[3]
+		if dest == "Destination" || !isDarwinRouteDest(dest) || !isDarwinRouteGateway(gateway) {
+			continue
+		}
+		connected := strings.HasPrefix(gateway, "link#")
+		source := "static"
+		switch {
+		case dest == "default":
+			source = "default"
+		case connected:
+			source = "connected"
+		}
+		if connected {
+			gateway = ""
+		}
+		routes = append(routes, Route{
+			Destination: dest,
+			Gateway:     gateway,
+			Interface:   iface,
+			Source:      source,
+		})
+	}
+	return routes
+}
+
+func isDarwinRouteDest(dest string) bool {
+	if dest == "default" {
+		return true
+	}
+	if _, _, err := net.ParseCIDR(dest); err == nil {
+		return true
+	}
+	// Shorthand such as "192.168.1" or a single octet prefix like "127".
+	if dest == "" || dest[0] < '0' || dest[0] > '9' {
+		return false
+	}
+	return strings.Contains(dest, ".")
+}
+
+func isDarwinRouteGateway(gw string) bool {
+	if strings.HasPrefix(gw, "link#") {
+		return true
+	}
+	return net.ParseIP(gw) != nil
+}
+
 // darwinClassify maps a hardware port / device name to an Interface type.
 func darwinClassify(port, device string) string {
 	name := port

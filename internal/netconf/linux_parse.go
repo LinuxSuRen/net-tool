@@ -253,9 +253,44 @@ type ipAddrEntry struct {
 
 // ipRouteEntry mirrors one `ip -j route` object.
 type ipRouteEntry struct {
-	Dst     string `json:"dst"`
-	Dev     string `json:"dev"`
-	Gateway string `json:"gateway"`
+	Dst      string `json:"dst"`
+	Dev      string `json:"dev"`
+	Gateway  string `json:"gateway"`
+	Metric   int    `json:"metric"`
+	Protocol string `json:"protocol"`
+}
+
+// parseIPRoutes converts `ip -j -4 route show` output into Route values.
+// Connected routes have no gateway; the default route keeps its literal
+// "default" destination.
+func parseIPRoutes(out string) []Route {
+	var entries []ipRouteEntry
+	if err := json.Unmarshal([]byte(out), &entries); err != nil {
+		return nil
+	}
+	routes := make([]Route, 0, len(entries))
+	for _, e := range entries {
+		if e.Dst == "" {
+			continue
+		}
+		source := e.Protocol
+		switch {
+		case e.Dst == "default":
+			source = "default"
+		case e.Gateway == "":
+			source = "connected"
+		case source == "":
+			source = "static"
+		}
+		routes = append(routes, Route{
+			Destination: e.Dst,
+			Gateway:     e.Gateway,
+			Interface:   e.Dev,
+			Metric:      e.Metric,
+			Source:      source,
+		})
+	}
+	return routes
 }
 
 // parseIPAddr converts `ip -j addr` output into Interface values.

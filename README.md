@@ -21,6 +21,7 @@ Every OS buries the same handful of settings behind different tools: `networkset
 - `net-tool list` shows every interface with its IP, mode, gateway and DNS — one command on all three OSes;
 - switch an interface to a static IP or back to DHCP without remembering `netsh interface ipv4 set address ...` syntax;
 - set DNS servers per interface, join a Wi-Fi network, map a hostname in the hosts file, toggle the system proxy;
+- send traffic for one subnet through a specific gateway (`net-tool route add`) without touching the default route;
 - `--dry-run` on every mutating command prints the exact system commands it would run;
 - `net-tool serve` opens the same functionality in a browser, bound to `127.0.0.1` by default.
 
@@ -33,6 +34,7 @@ Every OS buries the same handful of settings behind different tools: `networkset
 | DNS servers | `networksetup -setdnsservers` | `netsh interface ipv4 set dnsservers` | `nmcli connection modify` |
 | Wi-Fi scan / join | `airport -s` / `networksetup -setairportnetwork` (machine-wide scan) | `netsh wlan show networks` / WLAN profile (per adapter via `interface=`) | `nmcli device wifi` (per adapter via `ifname`); wpa_supplicant’s control interface when NetworkManager is absent |
 | Wi-Fi hotspot (AP) | — | — | `nmcli connection` (AP mode + shared) |
+| IPv4 routes (list / add / delete) | `netstat` + `route` | PowerShell `Get-NetRoute` / `New-NetRoute` | `ip route` |
 | Hosts file | `/etc/hosts` | `%SystemRoot%\System32\drivers\etc\hosts` | `/etc/hosts` |
 | Desktop proxy | per network service | WinINET registry (per user) | GNOME `gsettings` |
 
@@ -190,6 +192,24 @@ sudo net-tool proxy set --http proxy.example.com:8080 --bypass "*.local,127.0.0.
 sudo net-tool proxy off
 ```
 
+Routes — reach one subnet through a specific gateway without changing the default route:
+
+```bash
+net-tool route list                                   # whole IPv4 table, including the default route
+sudo net-tool route add 192.168.122.0/24 --via 192.168.110.11
+sudo net-tool route add 192.168.122.0/24 --via 192.168.110.11 --iface wlan0 --metric 50
+sudo net-tool route add 192.168.122.0/24 --via 192.168.110.11 --dry-run   # preview the iproute2/PowerShell command
+sudo net-tool route delete 192.168.122.0/24 --via 192.168.110.11
+```
+
+Destination is an IPv4 CIDR (a bare address becomes a `/32` host route). A
+route added this way is **runtime only** on Linux (`ip route`) and macOS
+(`route`): it disappears on reboot, and the tool deliberately does not guess
+and rewrite a NetworkManager profile to make it permanent. Windows supports
+`--persist`, which writes the route to `PersistentStore`; delete it with the
+same flag. The API mirrors the CLI: `GET/POST /api/routes` and
+`DELETE /api/routes?destination=...&gateway=...[&persist=true]`.
+
 Every command accepts `-o` (`--output`) for JSON output, e.g. `net-tool list -o json`.
 
 ## Web UI
@@ -199,7 +219,7 @@ sudo net-tool serve
 # net-tool web UI: http://127.0.0.1:8190
 ```
 
-The page offers the same four areas as the CLI — interfaces (edit IP/DNS in a dialog), Wi-Fi (scan, connect, disconnect and password recovery), hosts, proxy — in Chinese, and disables what the current platform backend cannot do. On machines with several wireless adapters the Wi-Fi tab shows an adapter picker (the choice is remembered) and scopes scan/connect/disconnect to it; a Wi-Fi switch reports and controls a radio that the OS may have turned off. The selected tab, each list's name/type/status filters and the chosen sort column/direction are kept in the browser's `localStorage` and restored after a reload; use 重置 to clear a view's filters and sorting. Wi-Fi scanning retries briefly if Windows reports only the currently connected network right after a join, so the full list stays visible. The server binds `127.0.0.1` only; pass `--addr` deliberately if you really need another interface (changing network settings is a privileged operation — keep it local or tunnel it). If port `8190` is already taken, the next free consecutive port is tried automatically (up to 100) and the actual URL is printed; pass `--no-drift` to fail on a conflict instead. The REST API it serves is the same one the CLI capabilities map to, with `{"data": ...}` envelopes and stable error codes (`invalid_argument`, `not_found`, `unsupported`, `permission_denied`, `command_failed`); `GET /api/wifi?interface=<name>` scopes the scan to one adapter, and `GET/POST /api/wifi/radio` reads or switches the radio.
+The page offers the same areas as the CLI — interfaces (edit IP/DNS in a dialog), routes (list, add and delete static routes in a dialog), Wi-Fi (scan, connect, disconnect and password recovery), hosts, proxy — in Chinese, and disables what the current platform backend cannot do. On machines with several wireless adapters the Wi-Fi tab shows an adapter picker (the choice is remembered) and scopes scan/connect/disconnect to it; a Wi-Fi switch reports and controls a radio that the OS may have turned off. The selected tab, each list's name/type/status filters and the chosen sort column/direction are kept in the browser's `localStorage` and restored after a reload; use 重置 to clear a view's filters and sorting. Wi-Fi scanning retries briefly if Windows reports only the currently connected network right after a join, so the full list stays visible. The server binds `127.0.0.1` only; pass `--addr` deliberately if you really need another interface (changing network settings is a privileged operation — keep it local or tunnel it). If port `8190` is already taken, the next free consecutive port is tried automatically (up to 100) and the actual URL is printed; pass `--no-drift` to fail on a conflict instead. The REST API it serves is the same one the CLI capabilities map to, with `{"data": ...}` envelopes and stable error codes (`invalid_argument`, `not_found`, `unsupported`, `permission_denied`, `command_failed`); `GET /api/wifi?interface=<name>` scopes the scan to one adapter, and `GET/POST /api/wifi/radio` reads or switches the radio.
 
 ## Development
 

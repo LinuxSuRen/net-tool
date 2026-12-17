@@ -181,3 +181,18 @@ export function getProxy() {
 export function setProxy(config) {
   return request('/api/proxy', { method: 'PUT', body: config })
 }
+
+export function getRoutes() {
+  return request('/api/routes')
+}
+
+export function addRoute(route) {
+  return request('/api/routes', { method: 'POST', body: route })
+}
+
+export function deleteRoute({ destination, gateway, persist }) {
+  const params = new URLSearchParams({ destination })
+  if (gateway) params.set('gateway', gateway)
+  if (persist) params.set('persist', 'true')
+  return request(`/api/routes?${params.toString()}`, { method: 'DELETE' })
+}

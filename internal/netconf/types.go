@@ -90,6 +90,19 @@ type ProxyConfig struct {
 	Bypass    []string `json:"bypass,omitempty"`
 }
 
+// Route is one IPv4 routing table entry. Destination is a CIDR; a bare
+// address is treated as a /32 host route. Gateway is empty for directly
+// connected routes. Persist is only meaningful on input: it asks the
+// platform backend to keep the route across reboots where supported.
+type Route struct {
+	Destination string `json:"destination"`
+	Gateway     string `json:"gateway,omitempty"`
+	Interface   string `json:"interface,omitempty"`
+	Metric      int    `json:"metric,omitempty"`
+	Source      string `json:"source,omitempty"` // static | connected | default | kernel | dhcp
+	Persist     bool   `json:"persist,omitempty"`
+}
+
 // Capabilities tells the UI which operations the current platform backend
 // actually supports, so it can hide or disable the rest instead of failing.
 type Capabilities struct {
@@ -104,6 +117,10 @@ type Capabilities struct {
 	WifiAP              bool `json:"wifi_ap"`
 	Proxy               bool `json:"proxy"`
 	Hosts               bool `json:"hosts"`
+	Routes              bool `json:"routes"`
+	// RoutePersist reports whether a route can survive a reboot; when it is
+	// false the platform only keeps the route for the current boot.
+	RoutePersist bool `json:"route_persist"`
 }
 
 // HostEntry is one line of the hosts file. A line may map several hostnames

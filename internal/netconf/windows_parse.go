@@ -216,6 +216,73 @@ func parsePSProxy(blob string) (ProxyConfig, error) {
 	return cfg, nil
 }
 
+// windowsRoute mirrors one Get-NetRoute object selected by the route script.
+type windowsRoute struct {
+	DestinationPrefix string `json:"DestinationPrefix"`
+	NextHop           string `json:"NextHop"`
+	InterfaceAlias    string `json:"InterfaceAlias"`
+	RouteMetric       int    `json:"RouteMetric"`
+	Protocol          string `json:"Protocol"`
+	Store             string `json:"Store"`
+}
+
+// parseWindowsRoutes converts the Get-NetRoute JSON (a single object or an
+// array) into Route values. Windows represents the default route as
+// 0.0.0.0/0 and connected routes with a 0.0.0.0 next hop; both are mapped
+// to the platform-neutral shapes used by the CLI and Web UI.
+func parseWindowsRoutes(out string) []Route {
+	trimmed := strings.TrimSpace(out)
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	raw := []windowsRoute{}
+	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
+		var single windowsRoute
+		if err := json.Unmarshal([]byte(trimmed), &single); err != nil {
+			return nil
+		}
+		raw = []windowsRoute{single}
+	}
+	routes := make([]Route, 0, len(raw))
+	for _, r := range raw {
+		dest := r.DestinationPrefix
+		if dest == "" {
+			continue
+		}
+		if dest == "0.0.0.0/0" {
+			dest = "default"
+		}
+		gateway := r.NextHop
+		if gateway == "0.0.0.0" || gateway == "::" {
+			gateway = ""
+		}
+		source := "static"
+		switch strings.ToLower(r.Protocol) {
+		case "dhcp":
+			source = "dhcp"
+		case "kernel":
+			source = "kernel"
+		}
+		if dest == "default" {
+			source = "default"
+		} else if gateway == "" {
+			source = "connected"
+		}
+		routes = append(routes, Route{
+			Destination: dest,
+			Gateway:     gateway,
+			Interface:   r.InterfaceAlias,
+			Metric:      r.RouteMetric,
+			Source:      source,
+			Persist:     strings.EqualFold(r.Store, "PersistentStore"),
+		})
+	}
+	return routes
+}
+
+// psQuote escapes a value for a single-quoted PowerShell string literal.
+func psQuote(s string) string { return strings.ReplaceAll(s, "'", "''") }
+
 // splitProxyServer handles both ProxyServer spellings.
 func splitProxyServer(server string) (httpHost string, httpPort int, httpsHost string, httpsPort int) {
 	parts := strings.Split(server, ";")

@@ -30,6 +30,9 @@ type fakeManager struct {
 	lastAP          string
 	stoppedAP       string
 	lastProxy       netconf.ProxyConfig
+	routes          []netconf.Route
+	addedRoute      netconf.Route
+	deletedRoute    netconf.Route
 }
 
 func (f *fakeManager) Interfaces() ([]netconf.Interface, error) { return f.ifaces, nil }
@@ -102,7 +105,28 @@ func (f *fakeManager) SetProxy(iface string, cfg netconf.ProxyConfig) error {
 }
 func (f *fakeManager) Capabilities() netconf.Capabilities {
 	return netconf.Capabilities{SetIP: true, SetDNS: true, WifiScan: true,
-		WifiInterfaceSelect: true, WifiRadio: true, WifiJoin: true, Proxy: true, Hosts: true}
+		WifiInterfaceSelect: true, WifiRadio: true, WifiJoin: true, Proxy: true, Hosts: true,
+		Routes: true, RoutePersist: true}
+}
+
+func (f *fakeManager) Routes() ([]netconf.Route, error) {
+	if f.routes == nil {
+		return []netconf.Route{{Destination: "default", Gateway: "192.168.1.1", Interface: "en0"}}, nil
+	}
+	return f.routes, nil
+}
+
+func (f *fakeManager) AddRoute(route netconf.Route) error {
+	if route.Destination == "" {
+		return &netconf.Error{Code: netconf.CodeInvalidArgument, Err: errStr("destination is required")}
+	}
+	f.addedRoute = route
+	return nil
+}
+
+func (f *fakeManager) DeleteRoute(route netconf.Route) error {
+	f.deletedRoute = route
+	return nil
 }
 
 type errStr string

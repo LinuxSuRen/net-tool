@@ -63,7 +63,85 @@ func (m *windowsManager) DryCommands() []string {
 
 func (m *windowsManager) Capabilities() Capabilities {
 	return Capabilities{SetIP: true, SetDNS: true, WifiScan: true,
-		WifiInterfaceSelect: true, WifiJoin: true, Proxy: true, Hosts: true}
+		WifiInterfaceSelect: true, WifiJoin: true, Proxy: true, Hosts: true,
+		Routes: true, RoutePersist: true}
+}
+
+// psRoutesScript lists the IPv4 routing table as compact JSON; the parser
+// maps Windows' 0.0.0.0/0 and 0.0.0.0 next hop to the neutral Route shape.
+const psRoutesScript = `$ErrorActionPreference='SilentlyContinue'; ` +
+	`Get-NetRoute -AddressFamily IPv4 | ` +
+	`Select-Object DestinationPrefix,NextHop,InterfaceAlias,RouteMetric,Protocol,Store | ` +
+	`ConvertTo-Json -Compress`
+
+// Routes lists the IPv4 routing table via Get-NetRoute.
+func (m *windowsManager) Routes() ([]Route, error) {
+	out, err := m.query.Run("powershell", psArgs(psRoutesScript)...)
+	if err != nil {
+		return nil, err
+	}
+	return parseWindowsRoutes(out), nil
+}
+
+// AddRoute adds a route with New-NetRoute. Persist selects PersistentStore,
+// which keeps the route after a reboot; otherwise it only lives in the
+// ActiveStore.
+func (m *windowsManager) AddRoute(route Route) error {
+	route, err := NormalizeRoute(route)
+	if err != nil {
+		return err
+	}
+	dest := route.Destination
+	if dest == "default" {
+		dest = "0.0.0.0/0"
+	}
+	script := "New-NetRoute -DestinationPrefix '" + psQuote(dest) + "' -NextHop '" + psQuote(route.Gateway) + "'"
+	if route.Interface != "" {
+		script += " -InterfaceAlias '" + psQuote(route.Interface) + "'"
+	}
+	if route.Metric > 0 {
+		script += " -RouteMetric " + itoa(route.Metric)
+	}
+	store := "ActiveStore"
+	if route.Persist {
+		store = "PersistentStore"
+	}
+	script += " -PolicyStore " + store
+	_, err = m.mutate.Run("powershell", psArgs(script)...)
+	return err
+}
+
+// DeleteRoute removes a route from the store that owns it: PersistentStore
+// when the caller asks for a persistent route, ActiveStore otherwise.
+func (m *windowsManager) DeleteRoute(route Route) error {
+	dest := strings.TrimSpace(route.Destination)
+	if dest == "" {
+		return newError(CodeInvalidArgument, "destination is required")
+	}
+	if dest != "default" {
+		normalized, err := normalizeDestination(dest)
+		if err != nil {
+			return err
+		}
+		dest = normalized
+	} else {
+		dest = "0.0.0.0/0"
+	}
+	script := "Remove-NetRoute -DestinationPrefix '" + psQuote(dest) + "' -Confirm:$false"
+	if gw := strings.TrimSpace(route.Gateway); gw != "" {
+		ip := net.ParseIP(gw)
+		if ip == nil || ip.To4() == nil {
+			return newError(CodeInvalidArgument, "gateway %q is not an IPv4 address", gw)
+		}
+		script += " -NextHop '" + psQuote(ip.String()) + "'"
+	}
+	store := "ActiveStore"
+	if route.Persist {
+		store = "PersistentStore"
+	}
+	script += " -PolicyStore " + store
+	_, err := m.mutate.Run("powershell", psArgs(script)...)
+	return err
 }
 
 // psUTF8 forces Windows PowerShell 5.1 to write UTF-8 to a redirected

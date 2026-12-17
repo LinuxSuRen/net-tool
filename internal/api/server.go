@@ -66,6 +66,9 @@ func (s *Server) routes(webFS fs.FS) {
 	m.HandleFunc("GET /api/hosts", s.handleHostsList)
 	m.HandleFunc("POST /api/hosts", s.handleHostsAdd)
 	m.HandleFunc("DELETE /api/hosts/{hostname}", s.handleHostsRemove)
+	m.HandleFunc("GET /api/routes", s.handleRoutesList)
+	m.HandleFunc("POST /api/routes", s.handleRouteAdd)
+	m.HandleFunc("DELETE /api/routes", s.handleRouteDelete)
 	m.HandleFunc("GET /api/proxy", s.handleProxyGet)
 	m.HandleFunc("PUT /api/proxy", s.handleProxySet)
 	if webFS != nil {
@@ -132,6 +135,50 @@ func (s *Server) handleSetDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.mgr.SetDNS(r.PathValue("name"), cfg); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleRoutesList returns the IPv4 routing table, including the default
+// route, so the UI can show how specific subnets are currently reached.
+func (s *Server) handleRoutesList(w http.ResponseWriter, r *http.Request) {
+	routes, err := s.mgr.Routes()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, routes)
+}
+
+// handleRouteAdd adds one route (destination CIDR + gateway). Validation and
+// canonicalization happen in the netconf layer so every entry point behaves
+// the same.
+func (s *Server) handleRouteAdd(w http.ResponseWriter, r *http.Request) {
+	var route netconf.Route
+	if err := decodeBody(r, &route); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.mgr.AddRoute(route); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleRouteDelete removes a route identified by destination and, when
+// given, gateway; persist selects the persistent store on backends that
+// support it.
+func (s *Server) handleRouteDelete(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	route := netconf.Route{
+		Destination: q.Get("destination"),
+		Gateway:     q.Get("gateway"),
+		Persist:     q.Get("persist") == "true" || q.Get("persist") == "1",
+	}
+	if err := s.mgr.DeleteRoute(route); err != nil {
 		writeError(w, err)
 		return
 	}
