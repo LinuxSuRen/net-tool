@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { addRoute, deleteRoute, getRoutes } from '../api'
+import { addRoute, deleteRoute, getInterfaces, getRoutes } from '../api'
 
 const props = defineProps({
   capabilities: { type: Object, default: null }
@@ -17,11 +17,22 @@ const SOURCE_TEXT = {
   boot: '启动'
 }
 
+const INTERFACE_TYPE_TEXT = {
+  ethernet: '有线',
+  wifi: '无线',
+  other: '其他'
+}
+
 const list = ref([])
 const loading = ref(false)
 const dialogVisible = ref(false)
 const saving = ref(false)
 const formRef = ref(null)
+const interfaces = ref([])
+const interfacesLoading = ref(false)
+const interfacesError = ref('')
+const addError = ref(null)
+const pageError = ref(null)
 
 const form = reactive({
   destination: '',
@@ -33,6 +44,33 @@ const form = reactive({
 
 const supported = computed(() => !props.capabilities || props.capabilities.routes !== false)
 const persistSupported = computed(() => !props.capabilities || props.capabilities.route_persist !== false)
+const interfaceOptions = computed(() => interfaces.value
+  .filter(iface => iface && iface.name && iface.type !== 'loopback')
+  .map(iface => {
+    const details = []
+    const kind = INTERFACE_TYPE_TEXT[iface.type]
+    if (kind) details.push(kind)
+    const ipv4 = Array.isArray(iface.ips) ? iface.ips.find(ip => ip.family === 'ipv4') : null
+    if (ipv4 && ipv4.address) details.push(ipv4.address)
+    if (!iface.up) details.push('未启用')
+    return {
+      name: iface.name,
+      label: details.length ? `${iface.name}（${details.join(' · ')}）` : iface.name,
+      up: !!iface.up,
+      hasIPv4: !!ipv4,
+      kind: iface.type
+    }
+  })
+  .sort((a, b) => {
+    const rank = iface => (iface.up ? 0 : 2) + (iface.hasIPv4 ? 0 : 1) +
+      (iface.kind === 'wifi' ? 0 : iface.kind === 'ethernet' ? 1 : 2)
+    return rank(a) - rank(b) || a.name.localeCompare(b.name)
+  }))
+const interfaceHint = computed(() => {
+  if (interfacesLoading.value) return '正在加载网卡列表…'
+  if (interfacesError.value) return '网卡列表加载失败，可留空由系统选择'
+  return '不指定时由系统根据网关选择出口网卡'
+})
 
 function isIPv4(value) {
   const parts = String(value || '').trim().split('.')
@@ -69,10 +107,54 @@ async function load() {
   try {
     const data = await getRoutes()
     list.value = Array.isArray(data) ? data : []
+    pageError.value = null
   } catch (e) {
-    ElMessage.error(e.message)
+    pageError.value = {
+      title: '加载路由失败',
+      detail: `${e.message}。错误码：${e.code || 'unknown'}`
+    }
   } finally {
     loading.value = false
+  }
+}
+
+async function loadInterfaces() {
+  interfacesLoading.value = true
+  interfacesError.value = ''
+  try {
+    const data = await getInterfaces()
+    interfaces.value = Array.isArray(data) ? data : []
+  } catch (e) {
+    interfaces.value = []
+    interfacesError.value = e.message
+  } finally {
+    interfacesLoading.value = false
+  }
+}
+
+function routeErrorDetail(e, action) {
+  const code = (e && e.code) || 'unknown'
+  if (code === 'permission_denied') {
+    return {
+      title: `${action}失败：权限不足`,
+      detail: `修改系统路由表需要 root/管理员权限。请以管理员权限运行 net-tool 服务后重试（Linux 可使用 sudo）。错误码：${code}`
+    }
+  }
+  if (code === 'command_failed') {
+    return {
+      title: `${action}失败：系统拒绝了路由变更`,
+      detail: `请检查目标网段、网关和网卡选择是否正确，以及网关是否可达。技术细节已写入服务端日志。错误码：${code}`
+    }
+  }
+  if (code === 'invalid_argument') {
+    return {
+      title: `${action}失败：填写内容有误`,
+      detail: `${(e && e.message) || '请检查目标网段、网关和网卡。'}错误码：${code}`
+    }
+  }
+  return {
+    title: `${action}失败`,
+    detail: `${(e && e.message) || '请稍后重试'}。错误码：${code}`
   }
 }
 
@@ -82,7 +164,9 @@ function openAdd() {
   form.interface = ''
   form.metric = 0
   form.persist = false
+  addError.value = null
   dialogVisible.value = true
+  loadInterfaces()
 }
 
 async function handleSave() {
@@ -92,11 +176,12 @@ async function handleSave() {
     return
   }
   saving.value = true
+  addError.value = null
   try {
     await addRoute({
       destination: form.destination.trim(),
       gateway: form.gateway.trim(),
-      interface: form.interface.trim(),
+      interface: (form.interface || '').trim(),
       metric: Number(form.metric) || 0,
       persist: persistSupported.value ? form.persist : false
     })
@@ -104,7 +189,7 @@ async function handleSave() {
     dialogVisible.value = false
     await load()
   } catch (e) {
-    ElMessage.error(e.message)
+    addError.value = routeErrorDetail(e, '添加')
   } finally {
     saving.value = false
   }
@@ -128,9 +213,10 @@ async function handleDelete(row) {
       persist: row.persist
     })
     ElMessage.success('路由已删除')
+    pageError.value = null
     await load()
   } catch (e) {
-    ElMessage.error(e.message)
+    pageError.value = routeErrorDetail(e, '删除')
   }
 }
 
@@ -160,6 +246,16 @@ onMounted(load)
       :closable="false"
       title="当前系统不支持查看或管理路由"
       class="routes-alert"
+    />
+
+    <el-alert
+      v-if="pageError"
+      type="error"
+      show-icon
+      :title="pageError.title"
+      :description="pageError.detail"
+      class="routes-error"
+      @close="pageError = null"
     />
 
     <el-table
@@ -195,6 +291,15 @@ onMounted(load)
     </el-table>
 
     <el-dialog v-model="dialogVisible" title="添加路由" width="520px" :close-on-click-modal="false">
+      <el-alert
+        v-if="addError"
+        type="error"
+        show-icon
+        :title="addError.title"
+        :description="addError.detail"
+        class="routes-error"
+        @close="addError = null"
+      />
       <el-form ref="formRef" :model="form" :rules="rules" label-width="96px">
         <el-form-item label="目标网段" prop="destination">
           <el-input v-model="form.destination" placeholder="例如 192.168.122.0/24" />
@@ -203,7 +308,26 @@ onMounted(load)
           <el-input v-model="form.gateway" placeholder="例如 192.168.110.11" />
         </el-form-item>
         <el-form-item label="网卡">
-          <el-input v-model="form.interface" placeholder="可选，例如 wlan0 或 Wi-Fi" />
+          <div class="routes-field">
+            <el-select
+              v-model="form.interface"
+              :loading="interfacesLoading"
+              clearable
+              filterable
+              placeholder="不指定，由系统选择"
+              no-data-text="暂无可选网卡"
+              style="width: 100%"
+            >
+              <el-option label="不指定（由系统选择）" value="" />
+              <el-option
+                v-for="iface in interfaceOptions"
+                :key="iface.name"
+                :label="iface.label"
+                :value="iface.name"
+              />
+            </el-select>
+            <span class="routes-hint">{{ interfaceHint }}</span>
+          </div>
         </el-form-item>
         <el-form-item label="跃点">
           <el-input-number v-model="form.metric" :min="0" :max="9999" controls-position="right" />
@@ -226,9 +350,24 @@ onMounted(load)
   margin-bottom: var(--space-3);
 }
 
+.routes-error {
+  margin-bottom: var(--space-3);
+}
+
+.routes-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
 .routes-hint {
   margin-left: var(--space-2);
   color: var(--color-text-secondary, #909399);
   font-size: 12px;
+}
+
+.routes-field .routes-hint {
+  margin-left: 0;
 }
 </style>

@@ -32,7 +32,9 @@ type fakeManager struct {
 	lastProxy       netconf.ProxyConfig
 	routes          []netconf.Route
 	addedRoute      netconf.Route
+	addRouteErr     error
 	deletedRoute    netconf.Route
+	deleteRouteErr  error
 }
 
 func (f *fakeManager) Interfaces() ([]netconf.Interface, error) { return f.ifaces, nil }
@@ -120,11 +122,17 @@ func (f *fakeManager) AddRoute(route netconf.Route) error {
 	if route.Destination == "" {
 		return &netconf.Error{Code: netconf.CodeInvalidArgument, Err: errStr("destination is required")}
 	}
+	if f.addRouteErr != nil {
+		return f.addRouteErr
+	}
 	f.addedRoute = route
 	return nil
 }
 
 func (f *fakeManager) DeleteRoute(route netconf.Route) error {
+	if f.deleteRouteErr != nil {
+		return f.deleteRouteErr
+	}
 	f.deletedRoute = route
 	return nil
 }

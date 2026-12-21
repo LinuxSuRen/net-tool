@@ -162,7 +162,7 @@ func (s *Server) handleRouteAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.mgr.AddRoute(route); err != nil {
-		writeError(w, err)
+		writeRouteError(w, "add", err)
 		return
 	}
 	writeData(w, http.StatusOK, map[string]bool{"ok": true})
@@ -179,7 +179,7 @@ func (s *Server) handleRouteDelete(w http.ResponseWriter, r *http.Request) {
 		Persist:     q.Get("persist") == "true" || q.Get("persist") == "1",
 	}
 	if err := s.mgr.DeleteRoute(route); err != nil {
-		writeError(w, err)
+		writeRouteError(w, "delete", err)
 		return
 	}
 	writeData(w, http.StatusOK, map[string]bool{"ok": true})
