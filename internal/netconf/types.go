@@ -118,8 +118,9 @@ type Capabilities struct {
 	Proxy               bool `json:"proxy"`
 	Hosts               bool `json:"hosts"`
 	Routes              bool `json:"routes"`
-	// RoutePersist reports whether a route can survive a reboot; when it is
-	// false the platform only keeps the route for the current boot.
+	// RoutePersist reports whether AddRoute can save the route in net-tool's
+	// own store for replay when serve starts. It does not rely on the OS's
+	// persistent route store.
 	RoutePersist bool `json:"route_persist"`
 }
 

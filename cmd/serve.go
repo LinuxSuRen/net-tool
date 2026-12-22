@@ -35,7 +35,18 @@ configuration is a privileged operation, so keep it local (or tunnel it
 securely) and run net-tool with the privileges the operations need.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		api.Version, api.Commit = version, commit
-		srv := api.New(netconf.NewManager(), netconf.NewHosts(), web.Dist())
+		mgr := netconf.NewManager()
+		// Routes saved with --persist are replayed here: compare the saved
+		// entries with the live table and add whatever is missing. A failure
+		// must not keep the UI/API offline.
+		restored, err := netconf.ApplyPersistedRoutes(mgr)
+		if err != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not restore persisted routes: %v\n", err)
+		}
+		if restored > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "restored %d persisted route(s)\n", restored)
+		}
+		srv := api.New(mgr, netconf.NewHosts(), web.Dist())
 		drift := maxPortDrift
 		if serveNoDrift {
 			drift = 0

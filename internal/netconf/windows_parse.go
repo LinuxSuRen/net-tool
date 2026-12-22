@@ -274,7 +274,9 @@ func parseWindowsRoutes(out string) []Route {
 			Interface:   r.InterfaceAlias,
 			Metric:      r.RouteMetric,
 			Source:      source,
-			Persist:     strings.EqualFold(r.Store, "PersistentStore"),
+			// Persist is overlaid from net-tool's route store by
+			// markPersistedRoutes; Windows' Store column is not used.
+			Persist: false,
 		})
 	}
 	return routes

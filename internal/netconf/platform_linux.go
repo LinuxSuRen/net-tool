@@ -67,6 +67,7 @@ func (m *linuxManager) Capabilities() Capabilities {
 		Proxy:               hasGsettings(),
 		Hosts:               true,
 		Routes:              true,
+		RoutePersist:        true,
 	}
 }
 
@@ -76,20 +77,16 @@ func (m *linuxManager) Routes() ([]Route, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseIPRoutes(out), nil
+	return markPersistedRoutes(parseIPRoutes(out)), nil
 }
 
-// AddRoute adds a runtime route with `ip route add`. Persistent routes are
-// left to the OS/NetworkManager profile: writing them from here would mean
-// guessing the connection name and silently rewriting a saved profile.
+// AddRoute adds a runtime route with `ip route add`. With Persist it also
+// writes the route to net-tool's own store, which serve replays on startup;
+// no NetworkManager profile is guessed or rewritten.
 func (m *linuxManager) AddRoute(route Route) error {
 	route, err := NormalizeRoute(route)
 	if err != nil {
 		return err
-	}
-	if route.Persist {
-		return newError(CodeUnsupported,
-			"persistent routes are not supported on Linux; add a runtime route or edit the NetworkManager connection")
 	}
 	args := []string{"route", "add", route.Destination, "via", route.Gateway}
 	if route.Interface != "" {
@@ -98,8 +95,26 @@ func (m *linuxManager) AddRoute(route Route) error {
 	if route.Metric > 0 {
 		args = append(args, "metric", itoa(route.Metric))
 	}
-	_, err = m.mutate.Run("ip", args...)
-	return err
+	if _, err := m.mutate.Run("ip", args...); err != nil {
+		return err
+	}
+	if !route.Persist {
+		return nil
+	}
+	if isDryRunner(m.mutate) {
+		return nil
+	}
+	if err := addPersistedRoute(route); err != nil {
+		// Best effort: do not leave a route that the user asked to persist
+		// half-applied when the store cannot be written.
+		rollback := []string{"route", "del", route.Destination, "via", route.Gateway}
+		if route.Interface != "" {
+			rollback = append(rollback, "dev", route.Interface)
+		}
+		_, _ = m.mutate.Run("ip", rollback...)
+		return err
+	}
+	return nil
 }
 
 // DeleteRoute removes a runtime route; the gateway is optional and only
@@ -109,9 +124,13 @@ func (m *linuxManager) DeleteRoute(route Route) error {
 	if err != nil {
 		return err
 	}
-	if route.Persist {
-		return newError(CodeUnsupported,
-			"persistent routes are not supported on Linux; edit the NetworkManager connection instead")
+	// Deleting a route always drops its net-tool saved entry too; otherwise it
+	// would reappear on the next serve start. A dry run only records the
+	// runtime command.
+	if !isDryRunner(m.mutate) {
+		if err := removePersistedRoute(route); err != nil {
+			return err
+		}
 	}
 	args := []string{"route", "del", dest}
 	if gw := strings.TrimSpace(route.Gateway); gw != "" {
