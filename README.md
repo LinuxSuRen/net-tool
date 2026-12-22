@@ -109,6 +109,13 @@ The Web UI shows an adapter picker in the same situation and remembers the
 choice, and the selected adapter is also used for connect/disconnect. macOS
 scans the machine-wide Wi-Fi, so no picker is offered there.
 
+If an adapter never shows up at all — the dongle is powered but no interface
+appears — the problem is usually the driver, not net-tool.
+[awesome-usb-wifi](https://github.com/LinuxSuRen/awesome-usb-wifi) lists USB
+Wi-Fi chipsets with their Windows / Linux / macOS driver status and whether
+each one works without installing a driver, keyed by VID:PID; check the chipset
+there before debugging the tool.
+
 When the radio is switched off, a scan finds nothing and a join fails with
 "no network found" even though the network is in range. net-tool now reports
 that state as `wifi_radio_disabled` (HTTP 409) instead of blaming the SSID or
