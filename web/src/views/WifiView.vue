@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { scanWifi, connectWifi, disconnectWifi, getInterfaces, getWifiRadio, setWifiRadio } from '../api'
+import { scanWifi, streamWifi, connectWifi, disconnectWifi, getInterfaces, getWifiRadio, setWifiRadio } from '../api'
 import { usePersistentFilter, usePersistentSort, readPreference, writePreference } from '../preferences'
 import { sortRows } from '../sorting'
 import WifiPasswordDialog from '../components/WifiPasswordDialog.vue'
@@ -17,6 +17,7 @@ const interfaces = ref([])
 const scanDenied = ref(false)
 const radioOn = ref(true)
 const radioBusy = ref(false)
+let wifiStream = null
 const radioSupported = computed(() => !props.capabilities || props.capabilities.wifi_radio !== false)
 const SHOW_CHANNELS_KEY = 'wifi.showSameSSIDChannels'
 const showSameSSIDChannels = ref(readPreference(SHOW_CHANNELS_KEY, false))
@@ -117,7 +118,9 @@ function interfaceLabel(iface) {
 async function handleInterfaceChange() {
   // 切换网卡后旧列表已不再属于当前网卡，立刻清空避免误点连接。
   networks.value = []
+  closeWifiStream()
   await scan()
+  openWifiStream()
 }
 
 function isCurrent(row) {
@@ -207,6 +210,25 @@ async function scan() {
   }
 }
 
+function closeWifiStream() {
+  wifiStream?.close()
+  wifiStream = null
+}
+
+function openWifiStream() {
+  closeWifiStream()
+  if (!scanSupported.value || !radioOn.value) return
+  wifiStream = streamWifi(selectedInterfaceName.value || undefined, {
+    onData(data) {
+      networks.value = data
+      scanDenied.value = false
+    },
+    onError(error) {
+      if (error?.code === 'permission_denied') scanDenied.value = true
+    }
+  })
+}
+
 async function loadRadio() {
   if (!radioSupported.value) return
   try {
@@ -224,7 +246,9 @@ async function handleRadioChange(value) {
     ElMessage.success(value ? 'Wi-Fi 已开启' : 'Wi-Fi 已关闭')
     if (value) {
       await scan()
+      openWifiStream()
     } else {
+      closeWifiStream()
       networks.value = []
     }
   } catch (e) {
@@ -307,7 +331,10 @@ onMounted(async () => {
   loadRadio()
   await loadInterfaces()
   await scan()
+  openWifiStream()
 })
+
+onUnmounted(closeWifiStream)
 </script>
 
 <template>

@@ -5,12 +5,14 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/LinuxSuRen/net-tool/internal/netconf"
 )
@@ -52,6 +54,7 @@ func (s *Server) routes(webFS fs.FS) {
 	m.HandleFunc("POST /api/interfaces/{name}/ip", s.handleSetIP)
 	m.HandleFunc("POST /api/interfaces/{name}/dns", s.handleSetDNS)
 	m.HandleFunc("GET /api/wifi", s.handleWifiScan)
+	m.HandleFunc("GET /api/wifi/stream", s.handleWifiStream)
 	m.HandleFunc("GET /api/wifi/radio", s.handleWifiRadioGet)
 	m.HandleFunc("POST /api/wifi/radio", s.handleWifiRadioSet)
 	m.HandleFunc("POST /api/wifi/connect", s.handleWifiConnect)
@@ -194,6 +197,46 @@ func (s *Server) handleWifiScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeData(w, http.StatusOK, nets)
+}
+
+// handleWifiStream sends scan snapshots over SSE so the browser can update
+// only the Wi-Fi table without reloading the page.
+func (s *Server) handleWifiStream(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming is not supported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	iface := r.URL.Query().Get("interface")
+
+	send := func() {
+		nets, err := s.mgr.ScanWifi(iface)
+		if err != nil {
+			payload, _ := json.Marshal(map[string]any{
+				"code": netconf.CodeOf(err), "message": err.Error(),
+			})
+			fmt.Fprintf(w, "event: error\ndata: %s\n\n", payload)
+		} else if payload, err := json.Marshal(nets); err == nil {
+			fmt.Fprintf(w, "event: wifi\ndata: %s\n\n", payload)
+		}
+		flusher.Flush()
+	}
+
+	send()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			send()
+		}
+	}
 }
 
 func (s *Server) handleWifiRadioGet(w http.ResponseWriter, r *http.Request) {

@@ -104,6 +104,28 @@ export function scanWifi(iface) {
   return request('/api/wifi' + query)
 }
 
+// The caller owns the EventSource and closes it when the view is unmounted.
+export function streamWifi(iface, { onData, onError } = {}) {
+  const query = iface ? `?interface=${encodeURIComponent(iface)}` : ''
+  const source = new EventSource('/api/wifi/stream' + query)
+  source.addEventListener('wifi', event => {
+    try {
+      const data = JSON.parse(event.data)
+      if (Array.isArray(data)) onData?.(data)
+    } catch (e) {
+      onError?.({ code: 'invalid_stream_data' })
+    }
+  })
+  source.addEventListener('error', event => {
+    try {
+      onError?.(JSON.parse(event.data || '{}'))
+    } catch (e) {
+      // EventSource also emits a native error while reconnecting.
+    }
+  })
+  return source
+}
+
 // The radio switch is what makes a Wi-Fi adapter look dead: scanning and
 // joining both fail while it is off.
 export function getWifiRadio() {
