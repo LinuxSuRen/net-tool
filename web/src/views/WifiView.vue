@@ -18,6 +18,8 @@ const scanDenied = ref(false)
 const radioOn = ref(true)
 const radioBusy = ref(false)
 const radioSupported = computed(() => !props.capabilities || props.capabilities.wifi_radio !== false)
+const SHOW_CHANNELS_KEY = 'wifi.showSameSSIDChannels'
+const showSameSSIDChannels = ref(readPreference(SHOW_CHANNELS_KEY, false))
 
 const dialogVisible = ref(false)
 const target = ref(null)
@@ -95,6 +97,7 @@ const displayWifiInterface = computed(() =>
 const currentSSID = computed(() => selectedIface.value?.ssid || '')
 
 watch(selectedInterface, name => writePreference(SELECTED_IFACE_KEY, name || ''))
+watch(showSameSSIDChannels, value => writePreference(SHOW_CHANNELS_KEY, !!value))
 
 // 保持选中项有效：网卡被拔掉或首次加载时回退到一块已关联的网卡。
 function ensureSelectedInterface() {
@@ -121,14 +124,32 @@ function isCurrent(row) {
   return !!row.current || (!!currentSSID.value && row.ssid === currentSSID.value)
 }
 
+// 默认按 SSID 合并扫描结果，优先保留当前连接，其次保留信号最强的信道。
+const visibleNetworks = computed(() => {
+  if (showSameSSIDChannels.value) return networks.value
+
+  const bySSID = new Map()
+  networks.value.forEach((row, index) => {
+    // 隐藏 SSID 没有可用的分组键，保留每条扫描记录。
+    const key = row.ssid ? `ssid:${row.ssid}` : `hidden:${index}`
+    const existing = bySSID.get(key)
+    if (!existing ||
+      (isCurrent(row) && !isCurrent(existing)) ||
+      (!isCurrent(existing) && Number(row.signal || 0) > Number(existing.signal || 0))) {
+      bySSID.set(key, row)
+    }
+  })
+  return [...bySSID.values()]
+})
+
 // 安全性选项来自本次扫描结果，包含 WPA2/WPA3-Personal 等实际值
 const securityOptions = computed(() =>
-  [...new Set(networks.value.map(row => row.security).filter(Boolean))].sort()
+  [...new Set(visibleNetworks.value.map(row => row.security).filter(Boolean))].sort()
 )
 
 const filteredNetworks = computed(() => {
   const q = String(filter.keyword || '').trim().toLowerCase()
-  return networks.value.filter(row => {
+  return visibleNetworks.value.filter(row => {
     if (q) {
       const text = [row.ssid, row.security, row.channel]
         .filter(value => value !== undefined && value !== null)
@@ -305,6 +326,11 @@ onMounted(async () => {
           active-text="Wi-Fi 开关"
           @change="handleRadioChange"
         />
+        <el-switch
+          v-model="showSameSSIDChannels"
+          active-text="显示多信道"
+          inactive-text="隐藏多信道"
+        />
         <el-select
           v-if="showInterfaceSelect"
           v-model="selectedInterface"
@@ -365,7 +391,7 @@ onMounted(async () => {
           <el-option label="当前连接" value="current" />
           <el-option label="其他网络" value="other" />
         </el-select>
-        <span class="filter-bar__count">{{ filteredNetworks.length }} / {{ networks.length }}</span>
+        <span class="filter-bar__count">{{ filteredNetworks.length }} / {{ visibleNetworks.length }}</span>
         <el-button class="filter-bar__reset" link @click="resetAll">重置</el-button>
       </div>
 
